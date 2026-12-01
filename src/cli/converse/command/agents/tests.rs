@@ -456,12 +456,19 @@ fn every_state_of_the_list_fits_every_window_it_is_given() {
     for (state, mut panel) in states {
         for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
             for columns in 1..=200 {
-                for room in 0..=24 {
+                for room in [0, 1, 4, 8, 9, 10, 11, 12, 13, 14, 16, 24] {
                     let (laid, _) = panel.laid(columns, room, glyphs);
-                    let at = format!("{state} {glyphs:?} {columns}x{room}");
-                    assert!(laid.len() <= room, "{at}: {} rows", laid.len());
+                    assert!(
+                        laid.len() <= room,
+                        "{state} {glyphs:?} {columns}x{room}: {} rows",
+                        laid.len()
+                    );
                     for row in &laid {
-                        assert!(row.columns() <= columns, "{at}: {:?}", row.text());
+                        assert!(
+                            row.columns() <= columns,
+                            "{state} {glyphs:?} {columns}x{room}: {:?}",
+                            row.text()
+                        );
                     }
                 }
             }

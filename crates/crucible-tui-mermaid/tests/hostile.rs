@@ -240,35 +240,49 @@ fn check_rows(rows: &[Row], columns: usize) -> Result<(), String> {
 
 /// Every entry drawn at every width from [`NARROWEST`] to [`WIDEST`] in both
 /// sets, each inside the deadline, and at [`WIDTH`] as recorded. What went
-/// wrong, in words.
+/// wrong, in words. Entries run concurrently so multiple entries that hang
+/// under a planted quadratic drawer hit the deadline together.
 fn what_a_drawer_does_with_the_corpus(drawer: Drawer) -> Vec<String> {
-    let mut wrong = Vec::new();
-    for (name, expect) in ENTRIES {
-        let text = source(name);
-        let expect = *expect;
-        let ended = guarded(DEADLINE, move || {
-            let mut found = Vec::new();
-            for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
-                for columns in NARROWEST..=WIDEST {
-                    let drawn = drawer(&text, &room(columns, glyphs));
-                    if let Ok(laid) = &drawn
-                        && let Err(why) = check_rows(&laid.rows, columns)
-                    {
-                        found.push(why);
-                    }
-                    if columns == WIDTH {
-                        let was = match drawn {
-                            Ok(_) => Drawn,
-                            Err(why) => Shown(why),
-                        };
-                        if was != expect {
-                            found.push(format!("{was:?} at {WIDTH}, not {expect:?}"));
+    let running: Vec<(&'static str, mpsc::Receiver<Vec<String>>)> = ENTRIES
+        .iter()
+        .map(|&(name, expect)| {
+            let text = source(name);
+            let (answer, heard) = mpsc::channel();
+            thread::spawn(move || {
+                let mut found = Vec::new();
+                for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+                    for columns in NARROWEST..=WIDEST {
+                        let drawn = drawer(&text, &room(columns, glyphs));
+                        if let Ok(laid) = &drawn
+                            && let Err(why) = check_rows(&laid.rows, columns)
+                        {
+                            found.push(why);
+                        }
+                        if columns == WIDTH {
+                            let was = match drawn {
+                                Ok(_) => Drawn,
+                                Err(why) => Shown(why),
+                            };
+                            if was != expect {
+                                found.push(format!("{was:?} at {WIDTH}, not {expect:?}"));
+                            }
                         }
                     }
                 }
-            }
-            found
-        });
+                // A send that fails means the runner has already given up.
+                let _ = answer.send(found);
+            });
+            (name, heard)
+        })
+        .collect();
+    let deadline = Instant::now() + DEADLINE;
+    let mut wrong = Vec::new();
+    for (name, heard) in running {
+        let ended = match heard.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(value) => Ended::Returned(value),
+            Err(RecvTimeoutError::Timeout) => Ended::Hung,
+            Err(RecvTimeoutError::Disconnected) => Ended::Panicked,
+        };
         match ended {
             Ended::Returned(found) => {
                 wrong.extend(found.into_iter().map(|why| format!("{name}: {why}")));

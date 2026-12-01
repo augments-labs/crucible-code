@@ -16,27 +16,13 @@ permissions:
   contents: read
 
 jobs:
-  dependency-policy:
-    name: Dependency policy
-    uses: ./.github/workflows/dependency-policy.yml
-
-  performance:
-    name: Performance
-    uses: ./.github/workflows/performance.yml
-
-  repo-checks:
-    name: Repository checks
-    uses: ./.github/workflows/repo-checks.yml
-
-  python-ci:
-    name: Python CI
-    uses: ./.github/workflows/python-ci.yml
-
-  # No test that runs only on macOS or Windows reads a document, so a pull
-  # request that changes nothing else leaves those platforms to the run its
-  # merge makes, and Linux still runs every test. scripts/sh/docs-only.sh says
-  # which files count. A pull request's checkout is its merge into the base,
-  # so the merge's first parent is what it changes from.
+  # No test that runs only on macOS or Windows reads a document, and no
+  # performance budget, Cargo dependency check, installer test or rollback drill
+  # reads one either, so a pull request that changes nothing else leaves those
+  # to the run its merge makes, while Linux still runs every test and check.
+  # scripts/sh/docs-only.sh says which files count. A pull request's checkout is
+  # its merge into the base, so the merge's first parent is what it changes
+  # from.
   changes:
     name: What changed
     runs-on: ubuntu-latest
@@ -60,6 +46,26 @@ jobs:
           fi
           echo "docs-only: $docs_only"
           echo "docs-only=$docs_only" >>"$GITHUB_OUTPUT"
+
+  dependency-policy:
+    name: Dependency policy
+    needs: changes
+    if: ${{ needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/dependency-policy.yml
+
+  performance:
+    name: Performance
+    needs: changes
+    if: ${{ needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/performance.yml
+
+  repo-checks:
+    name: Repository checks
+    uses: ./.github/workflows/repo-checks.yml
+
+  python-ci:
+    name: Python CI
+    uses: ./.github/workflows/python-ci.yml
 
   rust-ci:
     name: Rust CI
@@ -86,6 +92,7 @@ jobs:
     steps:
       - name: Require successful checks
         env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs-only }}
           CHANGES: ${{ needs.changes.result }}
           DEPENDENCY_POLICY: ${{ needs.dependency-policy.result }}
           PERFORMANCE: ${{ needs.performance.result }}
@@ -106,6 +113,10 @@ jobs:
             name=${result%%=*}
             state=${result#*=}
             echo "$name: $state"
+            if [[ "$state" == skipped && "$CHANGES" == success && "$DOCS_ONLY" == true ]] &&
+              [[ "$name" == dependency-policy || "$name" == performance ]]; then
+              continue
+            fi
             if [[ "$state" != success ]]; then
               failed=1
             fi

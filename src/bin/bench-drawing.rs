@@ -1485,13 +1485,27 @@ mod tests {
         );
     }
 
-    /// The columns a search a column at a time down from the most finds: the
-    /// first whose source `caps.bytes` holds.
+    /// The columns a search a column at a time finds: the last column from `1`
+    /// whose source `caps.bytes` holds. Because `write`'s byte length never
+    /// shrinks as labels widen, walking upward stops at the first column past
+    /// `caps.bytes` instead of building every wider diagram down from `most`,
+    /// and verifies `most` itself stays past `caps.bytes`.
     fn widest_a_column_at_a_time(caps: Caps, shape: Shape, write: Write) -> Option<usize> {
         let most = caps.label.unwrap_or(caps.bytes);
-        (1..=most)
-            .rev()
-            .find(|&columns| write(caps, shape, Letters::Mixed, columns).len() <= caps.bytes)
+        let mut widest = None;
+        for columns in 1..=most {
+            if write(caps, shape, Letters::Mixed, columns).len() <= caps.bytes {
+                widest = Some(columns);
+            } else {
+                assert!(
+                    write(caps, shape, Letters::Mixed, most).len() > caps.bytes,
+                    "source shrank at {most} after exceeding {} at {columns}",
+                    caps.bytes
+                );
+                break;
+            }
+        }
+        widest
     }
 
     /// Whether halving finds the columns a search a column at a time finds

@@ -446,10 +446,17 @@ impl Entry {
 /// Whether `listed` is one `query` keeps: its key or its licence holds it,
 /// ASCII case aside. An empty query keeps every agent.
 fn sought(listed: &door::Listed, query: &str) -> bool {
-    let query = query.to_ascii_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let needle = query.as_bytes();
     [listed.agent.as_str(), &listed.license]
         .into_iter()
-        .any(|said| said.to_ascii_lowercase().contains(&query))
+        .any(|said| {
+            said.as_bytes()
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle))
+        })
 }
 
 /// An agent's key and the newest version it is offered at.

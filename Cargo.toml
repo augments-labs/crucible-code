@@ -574,6 +574,91 @@ default-run = "crucible"
 name = "crucible"
 path = "src/main.rs"
 
+# Performance probes with no unit tests of their own stay behind `bench-probes`
+# (and `test = false`), so `cargo test --workspace` and `cargo build -p
+# crucible-code` do not compile and link twenty-six extra probe executables on
+# every test shard or local build. `scripts/sh/bench.sh`, `cargo clippy
+# --all-targets --all-features` and `cargo check --all-features` still build
+# and lint every one of them; the six probes that own unit tests or required
+# cases stay unconditional.
+[[bin]]
+name = "bench-cli-exit"
+path = "src/bin/bench-cli-exit.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-frame-colour"
+path = "src/bin/bench-first-frame-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-input"
+path = "src/bin/bench-first-input.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-input-colour"
+path = "src/bin/bench-first-input-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-grep"
+path = "src/bin/bench-grep.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-native-frame"
+path = "src/bin/bench-native-frame.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-native-frame-colour"
+path = "src/bin/bench-native-frame-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-picture-wait"
+path = "src/bin/bench-picture-wait.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-read-back"
+path = "src/bin/bench-read-back.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-resume-preview"
+path = "src/bin/bench-resume-preview.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-session-rss"
+path = "src/bin/bench-session-rss.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-tex-slab"
+path = "src/bin/bench-tex-slab.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-tools"
+path = "src/bin/bench-tools.rs"
+test = false
+required-features = ["bench-probes"]
+
 # Every crate the command line names. What a run is built from is composed in
 # `crucible-app`; what is named here are the contract values the terminal draws
 # and asks about, and the few concrete owners it reaches itself. It uses the
@@ -723,6 +808,10 @@ insta.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [features]
+# Enables the testless performance probe binaries under `src/bin/`. Adds no
+# dependencies and changes nothing in `crucible` itself; `scripts/sh/bench.sh`
+# asks for it when building probes.
+bench-probes = []
 # The colour-on memory probe's build: every display formula is answered with one
 # kept picture, made without TeX or the sandbox, so the probe measures sixteen
 # math pictures kept on any runner. In no `default` and turned on by nothing
@@ -782,6 +871,15 @@ strip = "symbols"
 
 [profile.bench]
 inherits = "release"
+
+# Optimize third-party dependencies in development and test builds. Workspace
+# crates stay unoptimized for fast edit-compile cycles, while dependency
+# crates (archive codecs, regex engines, syntax highlighting, Unicode width,
+# diffing, JSON and TLS) compile once per lockfile and are cached across CI
+# runs. Optimizing them speeds up archive, layout and property tests several
+# times over without changing release builds.
+[profile.dev.package."*"]
+opt-level = 2
 
 # The sandbox backends digest the Bubblewrap executable they find, up to 64 MiB,
 # and the files a projection copies in, and a pinned agent release's archive is
