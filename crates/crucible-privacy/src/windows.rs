@@ -225,13 +225,21 @@ fn already_narrowed(file: &File, sid: PSID, inherited: ACE_FLAGS) -> bool {
         return false;
     }
 
-    let mut ace_ptr: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `dacl` is valid and `info.AceCount == 1`, so index 0 exists.
-    if unsafe { GetAce(dacl, 0, &raw mut ace_ptr) } == 0 || ace_ptr.is_null() {
+    let mut ace_slot = std::mem::MaybeUninit::<*mut c_void>::uninit();
+    // SAFETY: `dacl` is valid and `info.AceCount == 1`, so index 0 exists and
+    // `GetAce` writes the ACE pointer into `ace_slot` on a non-zero return.
+    if unsafe { GetAce(dacl, 0, ace_slot.as_mut_ptr()) } == 0 {
         return false;
     }
-    // SAFETY: every ACE in a valid kernel ACL starts with an `ACE_HEADER`, and
-    // we verify both its type and byte length before reading `ACCESS_ALLOWED_ACE`.
+    // SAFETY: `GetAce` returned non-zero above, so `ace_slot` is initialized
+    // with a pointer into `descriptor`, which stays live until return.
+    let ace_ptr = unsafe { ace_slot.assume_init() };
+    if ace_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: every ACE in a valid kernel ACL starts with a DWORD-aligned
+    // `ACE_HEADER`, and we verify both its type and byte length before reading
+    // `ACCESS_ALLOWED_ACE`.
     let header = unsafe { *ace_ptr.cast::<ACE_HEADER>() };
     if header.AceType != ACCESS_ALLOWED_ACE_TYPE
         || u32::from(header.AceFlags) != inherited

@@ -1925,26 +1925,35 @@ fn a_link_target_past_its_ceiling_is_refused() {
 
 #[test]
 fn a_survey_writes_no_more_members_than_its_ceiling() {
-    let owned = Owned::new("catalog-members");
     let names: Vec<String> = (0..=super::unpack::MEMBERS)
         .map(|at| format!("d{at}/"))
         .collect();
     let members: Vec<Tarred<'_>> = names.iter().map(|name| Tarred::Dir(name)).collect();
-    let over = stored(&tarred(&members));
-    let artifact = pinned_as(&over, Format::TarGz, Vec::new());
-    let refused = Unpacker::survey(&over, &artifact, &staging(&owned, "over"));
+    let at = members.len() - 1;
+    let (refused, surveyed) = std::thread::scope(|scope| {
+        let within = scope.spawn(|| {
+            let owned = Owned::new("catalog-members-within");
+            let within = stored(&tarred(members.get(..at).unwrap_or_default()));
+            let artifact = pinned_as(&within, Format::TarGz, Vec::new());
+            Unpacker::survey(&within, &artifact, &staging(&owned, "within"))
+                .map(|staged| staged.files().len())
+        });
+        let refused = {
+            let owned = Owned::new("catalog-members-over");
+            let over = stored(&tarred(&members));
+            let artifact = pinned_as(&over, Format::TarGz, Vec::new());
+            Unpacker::survey(&over, &artifact, &staging(&owned, "over"))
+                .map(|staged| staged.files().len())
+        };
+        let surveyed = within.join().ok().and_then(Result::ok);
+        (refused, surveyed)
+    });
     assert!(
         matches!(refused, Err(UnpackError::Members { .. })),
-        "{} members: {:?}",
+        "{} members: {refused:?}",
         members.len(),
-        refused.map(|staged| staged.files().len())
     );
-
-    let at = members.len() - 1;
-    let within = stored(&tarred(members.get(..at).unwrap_or_default()));
-    let artifact = pinned_as(&within, Format::TarGz, Vec::new());
-    let surveyed = Unpacker::survey(&within, &artifact, &staging(&owned, "within"));
-    assert_eq!(surveyed.map(|staged| staged.files().len()).ok(), Some(at));
+    assert_eq!(surveyed, Some(at));
 }
 
 #[test]
@@ -2303,25 +2312,31 @@ fn deep_directories(members: usize) -> Vec<u8> {
 
 #[test]
 fn every_directory_a_member_implies_is_charged_to_the_ceiling() {
-    let owned = Owned::new("catalog-implied");
     // Each member names 64 directories of its own.
     let within = super::unpack::MEMBERS / 64;
-    let over = deep_directories(within + 1);
-    let artifact = pinned_as(&over, Format::TarGz, Vec::new());
-    let refused = Unpacker::survey(&over, &artifact, &staging(&owned, "over"));
+    let (refused, surveyed) = std::thread::scope(|scope| {
+        let near = scope.spawn(|| {
+            let owned = Owned::new("catalog-implied-within");
+            let near = deep_directories(within);
+            let artifact = pinned_as(&near, Format::TarGz, Vec::new());
+            Unpacker::survey(&near, &artifact, &staging(&owned, "within"))
+                .map(|staged| staged.files().len())
+        });
+        let refused = {
+            let owned = Owned::new("catalog-implied-over");
+            let over = deep_directories(within + 1);
+            let artifact = pinned_as(&over, Format::TarGz, Vec::new());
+            Unpacker::survey(&over, &artifact, &staging(&owned, "over"))
+                .map(|staged| staged.files().len())
+        };
+        let surveyed = near.join().ok().and_then(Result::ok);
+        (refused, surveyed)
+    });
     assert!(
         matches!(refused, Err(UnpackError::Members { .. })),
-        "{:?}",
-        refused.map(|staged| staged.files().len())
+        "{refused:?}",
     );
-
-    let near = deep_directories(within);
-    let artifact = pinned_as(&near, Format::TarGz, Vec::new());
-    let surveyed = Unpacker::survey(&near, &artifact, &staging(&owned, "within"));
-    assert_eq!(
-        surveyed.map(|staged| staged.files().len()).ok(),
-        Some(within)
-    );
+    assert_eq!(surveyed, Some(within));
 }
 
 #[test]
