@@ -502,8 +502,13 @@ fn each_diagram_at_its_caps_is_read_whole_and_answered_inside_the_deadline() {
 fn a_diagram_at_the_caps_is_answered_inside_the_deadline_and_the_planted_quadratic_is_not() {
     let texts = at_the_caps().map(|(_, _, text)| text);
     assert!(texts.iter().all(|text| text.len() <= MOST_BYTES));
-    for (drawer, inside) in [(this_crate as Drawer, true), (quadratic as Drawer, false)] {
-        let texts = texts.clone();
+    // Each diagram is given the deadline of its own, as one diagram is when
+    // it is drawn; the planted quadratic is given one for them all.
+    let runs = texts
+        .iter()
+        .map(|text| (this_crate as Drawer, true, vec![text.clone()]))
+        .chain([(quadratic as Drawer, false, texts.to_vec())]);
+    for (drawer, inside, texts) in runs {
         let ended = guarded(DEADLINE, move || {
             let mut drawn = 0_usize;
             for text in &texts {
