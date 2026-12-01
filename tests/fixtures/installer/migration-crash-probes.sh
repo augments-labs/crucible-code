@@ -55,7 +55,11 @@ export TMPDIR=$scratch/tmp
 mkdir -- "$TMPDIR"
 
 readonly before=0.45.3 installing=9.8.7
-readonly dest=$scratch/bin probe=$scratch/probe shims=$scratch/shims
+work=$scratch
+dest=$scratch/bin
+probe=$scratch/probe
+lock=$dest/.crucible-install/lock
+readonly shims=$scratch/shims
 mkdir -- "$shims"
 for command in chmod cp install ln mkdir mktemp mv rm sync touch; do
     ln -s -- "$fixtures/kill-point" "$shims/$command"
@@ -118,8 +122,8 @@ probed() {
 fresh() {
     rm -rf -- "$dest"
     arguments "$before"
-    "$flat_installer" "${args[@]}" </dev/null >"$scratch/before.out" 2>&1 || {
-        cat "$scratch/before.out" >&2
+    "$flat_installer" "${args[@]}" </dev/null >"$work/before.out" 2>&1 || {
+        cat "$work/before.out" >&2
         echo 'crash probes: the flat install could not be made' >&2
         exit 1
     }
@@ -185,8 +189,8 @@ migrated() {
         problem="crucible $active runs"
         return 1
     }
-    LC_ALL=C crucible_receipt_read "$unit/receipt" 2>"$scratch/refusal" || {
-        problem="the receipt of crucible $active is $(<"$scratch/refusal")"
+    LC_ALL=C crucible_receipt_read "$unit/receipt" 2>"$work/refusal" || {
+        problem="the receipt of crucible $active is $(<"$work/refusal")"
         return 1
     }
     if [[ $receipt_version != "$active" ||
@@ -209,19 +213,35 @@ no_leftovers() {
     }
 }
 
-readonly lock=$dest/.crucible-install/lock
 # The next install after a kill. A lock the killed install held must stop it,
 # with a message that names the lock, and removing the lock lets it finish.
 recover() {
-    if plain "$installing" "$scratch/recover.out"; then
+    if plain "$installing" "$work/recover.out"; then
         return 0
     fi
-    if [[ -L $lock ]] && grep -qF -- "$lock" "$scratch/recover.out"; then
+    if [[ -L $lock ]] && grep -qF -- "$lock" "$work/recover.out"; then
         rm -f -- "$lock"
-        plain "$installing" "$scratch/recover.out" && return 0
+        plain "$installing" "$work/recover.out" && return 0
     fi
-    problem="the next install failed: $(tr '\n' ' ' <"$scratch/recover.out")"
+    problem="the next install failed: $(tr '\n' ' ' <"$work/recover.out")"
     return 1
+}
+
+probe_workers() {
+    local count=1
+    if command -v nproc >/dev/null 2>&1; then
+        count=$(nproc 2>/dev/null || echo 1)
+    elif command -v sysctl >/dev/null 2>&1; then
+        count=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+    elif command -v getconf >/dev/null 2>&1; then
+        count=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+    fi
+    if ! [[ $count =~ ^[0-9]+$ ]] || ((count < 1)); then
+        count=1
+    elif ((count > 8)); then
+        count=8
+    fi
+    printf '%s\n' "$count"
 }
 
 failures=0
@@ -255,31 +275,66 @@ total=$((total))
 printf '    %s calls\n' "$total"
 
 echo '==> every call of a migration, killed before it runs and as it returns'
+workers=$(probe_workers)
+((workers <= total)) || workers=$total
+mkdir -- "$scratch/results"
+pids=()
+for ((w = 0; w < workers; w++)); do
+    (
+        work=$scratch/w-$w
+        dest=$work/bin
+        probe=$work/probe
+        lock=$dest/.crucible-install/lock
+        export TMPDIR=$work/tmp
+        mkdir -p -- "$work" "$TMPDIR"
+        # Make the flat install once per worker and snapshot it so each
+        # kill-point restores the exact starting state without re-running the
+        # flat installer.
+        fresh
+        cp -RPp -- "$dest" "$work/seed"
+        for ((at = w + 1; at <= total; at += workers)); do
+            call=$(sed -n "${at}p" "$scratch/calls")
+            for action in kill-before kill-after; do
+                rm -rf -- "$dest"
+                cp -RPp -- "$work/seed" "$dest"
+                status=0
+                probed "$installing" "$at" "$action" "$work/killed.out" || status=$?
+                point="${action#kill-} ${call#* }"
+                point=${point:0:160}
+                out=$scratch/results/${at}-${action}
+                if ((status != 137)); then
+                    printf '%s\n' "$point: the install ran on to exit $status" >"$out.intact"
+                    continue
+                fi
+                problem=
+                if ! active_pair; then
+                    printf '%s\n' "$point: $problem" >"$out.intact"
+                elif [[ $active != "$before" && $active != "$installing" ]]; then
+                    printf '%s\n' "$point: crucible $active runs" >"$out.intact"
+                fi
+                problem=
+                if ! flat_broker_kept; then
+                    printf '%s\n' "$point: $problem" >"$out.kept"
+                fi
+                problem=
+                if ! recover || ! migrated || ! flat_broker_kept || ! no_leftovers; then
+                    printf '%s\n' "$point: $problem" >"$out.recovered"
+                fi
+            done
+        done
+    ) &
+    pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+    wait "$pid"
+done
 intact=() kept=() recovered=()
 for ((at = 1; at <= total; at++)); do
     for action in kill-before kill-after; do
-        fresh
-        status=0
-        probed "$installing" "$at" "$action" "$scratch/killed.out" || status=$?
-        call=$(sed -n "${at}p" "$scratch/calls")
-        point="${action#kill-} ${call#* }"
-        point=${point:0:160}
-        if ((status != 137)); then
-            intact+=("$point: the install ran on to exit $status")
-            continue
-        fi
-        problem=
-        if ! active_pair; then
-            intact+=("$point: $problem")
-        elif [[ $active != "$before" && $active != "$installing" ]]; then
-            intact+=("$point: crucible $active runs")
-        fi
-        problem=
-        flat_broker_kept || kept+=("$point: $problem")
-        problem=
-        if ! recover || ! migrated || ! flat_broker_kept || ! no_leftovers; then
-            recovered+=("$point: $problem")
-        fi
+        out=$scratch/results/${at}-${action}
+        [[ ! -f $out.intact ]] || intact+=("$(<"$out.intact")")
+        [[ ! -f $out.kept ]] || kept+=("$(<"$out.kept")")
+        [[ ! -f $out.recovered ]] || recovered+=("$(<"$out.recovered")")
     done
 done
 report 'an interrupted migration leaves one whole release in use' ${intact[@]+"${intact[@]}"}

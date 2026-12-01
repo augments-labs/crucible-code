@@ -356,36 +356,51 @@ impl SigningIn {
     /// row would be the only one.
     fn said(&self, width: usize, left: usize) -> Option<Vec<Row>> {
         let heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut rows = Vec::new();
+        let dropped = heard.dropped();
+        let fold_width = width.max(1);
+        let mut tail: std::collections::VecDeque<Row> =
+            std::collections::VecDeque::with_capacity(left.saturating_add(1));
+        let mut total = 0_usize;
         for line in heard.lines() {
             let text = escaped(line.as_str());
-            rows.extend(
-                fold(&text, width.max(1))
-                    .into_iter()
-                    .map(|row| Row::plain(row.to_owned())),
-            );
+            let folded = fold(&text, fold_width);
+            total = total.saturating_add(folded.len());
+            let skip = folded.len().saturating_sub(left);
+            for row in folded.into_iter().skip(skip) {
+                if tail.len() == left {
+                    tail.pop_front();
+                }
+                tail.push_back(Row::plain(row.to_owned()));
+            }
             if line.incomplete() {
-                rows.push(Row::new().then(Slot::Quiet, CUT));
+                total = total.saturating_add(1);
+                if tail.len() == left {
+                    tail.pop_front();
+                }
+                tail.push_back(Row::new().then(Slot::Quiet, CUT));
             }
         }
-        let dropped = heard.dropped();
         drop(heard);
-        let fits = rows.len() <= left && (dropped == 0 || rows.len() < left);
+        let fits = total <= left && (dropped == 0 || total < left);
         if fits && dropped == 0 {
-            return Some(rows);
+            return Some(tail.into_iter().collect());
         }
         let room = left.saturating_sub(1);
         if room == 0 {
             return None;
         }
-        let more = rows.len().saturating_sub(room);
+        let more = total.saturating_sub(room);
         let notice = match (dropped, more) {
             (0, more) => format!("{more} earlier rows; make the window taller to see them"),
             (dropped, 0) => format!("{dropped} earlier lines dropped"),
             (dropped, more) => format!("{dropped} earlier lines dropped, and {more} rows above"),
         };
-        let mut kept = vec![Row::new().then(Slot::Quiet, notice)];
-        kept.extend(rows.into_iter().skip(more));
+        while tail.len() > room {
+            tail.pop_front();
+        }
+        let mut kept = Vec::with_capacity(tail.len().saturating_add(1));
+        kept.push(Row::new().then(Slot::Quiet, notice));
+        kept.extend(tail);
         Some(kept)
     }
 

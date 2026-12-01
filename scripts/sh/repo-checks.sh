@@ -1657,6 +1657,94 @@ while IFS= read -r line; do
     failed=1
 done <<<"$stand_in_manifests"
 
+section "performance.yml partitions every default bench.sh probe once"
+# `performance.yml` splits `scripts/sh/bench.sh` across parallel matrix cells
+# and recombines their JSON reports in canonical probe order. Both sides must
+# stay in sync with `bench.sh`'s `BUDGETS` and `NAMED_ONLY` registries so adding
+# or renaming a probe can never silently drop a budget from CI.
+perf_partition=$(python3 - <<'PY'
+import ast
+import pathlib
+import re
+
+bench = pathlib.Path("scripts/sh/bench.sh").read_text(encoding="utf-8")
+workflow = pathlib.Path(".github/workflows/performance.yml").read_text(encoding="utf-8")
+
+budgets_block = re.search(r"readonly BUDGETS=\((.*?)\n\)", bench, re.S)
+named_only_block = re.search(r"readonly NAMED_ONLY=\(([^)]*)\)", bench)
+stand_in_match = re.search(r"readonly STAND_IN_PROBE=([^\s]+)", bench)
+if not budgets_block or not named_only_block or not stand_in_match:
+    print("scripts/sh/bench.sh did not declare BUDGETS, NAMED_ONLY and STAND_IN_PROBE; this check measured nothing")
+    raise SystemExit(0)
+
+named_only = set(named_only_block.group(1).split())
+stand_in_probe = stand_in_match.group(1)
+budgets = re.findall(r'"([^"|]+)\|([^"|]+)\|[^"]*"', budgets_block.group(1))
+expected = [(mode, probe) for mode, probe in budgets if mode not in named_only]
+if not expected:
+    print("scripts/sh/bench.sh declared no default BUDGETS entries; this check measured nothing")
+    raise SystemExit(0)
+
+cells = re.findall(
+    r"^\s*-\s+group:\s*([^\s]+)\n(?:^\s+\w+:.*\n)*?^\s+modes:\s*([^\n]+)",
+    workflow,
+    re.M,
+)
+groups_match = re.search(r"^\s*groups\s*=\s*(\[[^\]]+\])", workflow, re.M)
+order_match = re.search(r"^\s*order\s*=\s*(\[[^\]]+\])", workflow, re.M)
+if not cells or not groups_match or not order_match:
+    print(".github/workflows/performance.yml did not declare matrix groups/modes and combiner groups/order; this check measured nothing")
+    raise SystemExit(0)
+
+matrix_groups = [group for group, _ in cells]
+combiner_groups = ast.literal_eval(groups_match.group(1))
+combiner_order = ast.literal_eval(order_match.group(1))
+
+if combiner_groups != matrix_groups:
+    print(f".github/workflows/performance.yml combiner groups {combiner_groups} != matrix groups {matrix_groups}")
+
+expected_probes = [probe for _, probe in expected]
+if combiner_order != expected_probes:
+    print(
+        ".github/workflows/performance.yml combiner order disagrees with scripts/sh/bench.sh default BUDGETS; "
+        "update performance.yml to match bench.sh"
+    )
+
+def matches(req, mode, probe):
+    if req == mode:
+        return True
+    if req == "mem-plain" and probe == "bench-session-rss":
+        return True
+    if req == "mem-colour" and probe == stand_in_probe:
+        return True
+    return False
+
+covered = {probe: [] for _, probe in expected}
+for group, modes_text in cells:
+    for req in modes_text.split():
+        matched = [probe for mode, probe in expected if matches(req, mode, probe)]
+        if not matched:
+            print(f".github/workflows/performance.yml cell {group} mode {req!r} matches no default probe in scripts/sh/bench.sh")
+        for probe in matched:
+            covered[probe].append(group)
+
+for probe, owners in covered.items():
+    if len(owners) != 1:
+        print(f"probe {probe} is covered by {len(owners)} performance.yml matrix cells ({owners}); expected exactly 1")
+
+print("measured")
+PY
+)
+if ! grep -Fxq measured <<<"$perf_partition"; then
+    printf '    FAIL performance.yml/bench.sh agreement check produced no measurement\n'
+    failed=1
+fi
+while IFS= read -r line; do
+    [[ -z "$line" || "$line" == measured ]] && continue
+    printf '    FAIL %s\n' "$line"
+    failed=1
+done <<<"$perf_partition"
+
 section "the external route is removable"
 # Running a conversation on an installed agent is one route a release can drop
 # by deleting what it adds, so every tracked file that names it is one this list

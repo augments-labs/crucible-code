@@ -3,7 +3,7 @@
 //! is named by the toolchain that made it as well, so one kept under another
 //! TeX is never read as this one's.
 
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -147,14 +147,21 @@ impl Cache {
                 }
             }
         }
-        self.prune(None, 0);
+        self.prune(&Replacing::None, 0);
     }
 
     /// Makes the directory, owner-only, and removes the entries past the
     /// bounds with room made for `entry`.
     fn make_room(&self, entry: &Entry) {
+        self.make_room_for(&Replacing::One(&entry.name), entry.length());
+    }
+
+    /// Makes the directory, owner-only, and removes the entries past the
+    /// bounds with room made for `incoming` bytes, skipping any existing entry
+    /// whose name is being replaced.
+    fn make_room_for(&self, replacing: &Replacing<'_>, incoming: u64) {
         if crucible_privacy::directory(&self.directory).is_ok() {
-            self.prune(Some(&entry.name), entry.length());
+            self.prune(replacing, incoming);
         }
     }
 
@@ -228,9 +235,9 @@ impl Cache {
 
     /// Removes every entry past its age or dated more than [`SKEW`] ahead,
     /// then the oldest, of the [`MOST_LISTED`] oldest, until those left and
-    /// `incoming` more bytes are within the bound. The entry `replacing`
-    /// names is not counted, since the write replaces it.
-    fn prune(&self, replacing: Option<&str>, incoming: u64) {
+    /// `incoming` more bytes are within the bound. Any entry `replacing` names
+    /// is not counted, since the write replaces it.
+    fn prune(&self, replacing: &Replacing<'_>, incoming: u64) {
         let Ok(listed) = fs::read_dir(&self.directory) else {
             return;
         };
@@ -255,7 +262,7 @@ impl Cache {
                 let _ = fs::remove_file(&path);
                 continue;
             }
-            if replacing == Some(name.as_str()) {
+            if replacing.contains(name.as_str()) {
                 continue;
             }
             let written = metadata.modified().unwrap_or(now);
@@ -276,6 +283,24 @@ impl Cache {
             if fs::remove_file(self.directory.join(name)).is_ok() {
                 held = held.saturating_sub(length);
             }
+        }
+    }
+}
+
+/// Which existing entry names a prune leaves uncounted because the pending
+/// write replaces them.
+enum Replacing<'a> {
+    None,
+    One(&'a str),
+    Many(HashSet<&'a str>),
+}
+
+impl Replacing<'_> {
+    fn contains(&self, name: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(one) => *one == name,
+            Self::Many(many) => many.contains(name),
         }
     }
 }
@@ -658,17 +683,52 @@ impl Writer {
     /// is let go of.
     pub(crate) fn run(self) {
         self.cache.trim();
-        for entry in &self.receiver {
-            self.write(&entry);
+        while let Ok(first) = self.receiver.recv() {
+            let mut batch = vec![first];
+            while let Ok(next) = self.receiver.try_recv() {
+                batch.push(next);
+            }
+            self.write_batch(&batch);
         }
     }
 
     /// Writes every entry waiting now.
     #[cfg(test)]
     pub(crate) fn drain(&self) {
+        let mut batch = Vec::new();
         while let Ok(entry) = self.receiver.try_recv() {
-            self.write(&entry);
+            batch.push(entry);
         }
+        self.write_batch(&batch);
+    }
+
+    /// Writes a waiting burst of entries, making room once when the burst fits
+    /// within the cache's bound as a whole instead of scanning the directory
+    /// per entry, and falling back to per-entry pruning otherwise.
+    fn write_batch(&self, batch: &[Entry]) {
+        let [only] = batch else {
+            if batch.is_empty() {
+                return;
+            }
+            let total = batch
+                .iter()
+                .try_fold(0_u64, |sum, entry| sum.checked_add(entry.length()));
+            if let Some(total) = total.filter(|total| *total <= self.cache.bounds.held) {
+                let replacing =
+                    Replacing::Many(batch.iter().map(|entry| entry.name.as_str()).collect());
+                self.cache.make_room_for(&replacing, total);
+                for entry in batch {
+                    self.cache.land(entry);
+                    self.queued.fetch_sub(entry.bytes.len(), Ordering::SeqCst);
+                }
+            } else {
+                for entry in batch {
+                    self.write(entry);
+                }
+            }
+            return;
+        };
+        self.write(only);
     }
 
     /// Writes `entry` and frees the room it held in the queue, written or not.

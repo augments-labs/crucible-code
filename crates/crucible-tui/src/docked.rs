@@ -677,19 +677,30 @@ impl<K: PartialEq> Docked<'_, K> {
         if room == 0 || columns == 0 || self.dock.waiting() == 0 {
             return Drawn::Nothing;
         }
-        if self.dock.phase == Phase::Collapsed {
+        // An open dock needs at least its two header rows, one body row and
+        // its bottom border; a window needs one more row for the scroll keys.
+        if self.dock.phase == Phase::Collapsed || room < 4 {
             return Drawn::Closed;
         }
 
-        let mut tightest = None;
-        for spacing in RUNGS {
-            let Some(opened) = self.open(batch, columns, glyphs, spacing) else {
-                return Drawn::Closed;
-            };
-            if opened.height() <= room {
+        // The tightest rung omits optional blanks and the footer, so its height
+        // is a lower bound on the looser rungs. Building it first lets a dock
+        // that windows or closes skip laying out the two taller rungs.
+        let [spacious, _, tight] = RUNGS;
+        let Some(mut tightest) = self.open(batch, columns, glyphs, tight) else {
+            return Drawn::Closed;
+        };
+        if tightest.height() <= room {
+            if let Some(opened) = self.open(batch, columns, glyphs, spacious)
+                && opened.height() <= room
+            {
                 return Drawn::Whole(opened);
             }
-            tightest = Some(opened);
+            let footer = keys(self.footer, columns.saturating_sub(SAID), glyphs);
+            if tightest.height() + footer.len() <= room {
+                tightest.footer = footer;
+            }
+            return Drawn::Whole(tightest);
         }
 
         // A window is cut from the tightest rung that still says everything,
@@ -697,12 +708,12 @@ impl<K: PartialEq> Docked<'_, K> {
         // given to the keys that move it. Being taller than the room is what
         // leaves its body more rows than the window holds, so a window drawn is
         // always one that can move.
-        let Some(opened) = tightest else {
-            return Drawn::Closed;
-        };
-        let chrome = opened.head.len() + opened.pinned.len() + 2;
+        let chrome = tightest.head.len() + tightest.pinned.len() + 2;
         match room.checked_sub(chrome).filter(|held| *held > 0) {
-            Some(held) => Drawn::Window { opened, held },
+            Some(held) => Drawn::Window {
+                opened: tightest,
+                held,
+            },
             None => Drawn::Closed,
         }
     }

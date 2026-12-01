@@ -8,12 +8,15 @@
 #     scripts/sh/bench.sh startup      first frame/input, fast exits, resume preview
 #     scripts/sh/bench.sh tools        deterministic filesystem and process tools
 #     scripts/sh/bench.sh mem          peak and retained RSS after a long session
+#     scripts/sh/bench.sh mem-plain    peak and retained RSS without colour
+#     scripts/sh/bench.sh mem-colour   peak and retained RSS with colour on
 #     scripts/sh/bench.sh grep         search, against the rg binary
 #     scripts/sh/bench.sh stream       rendered frames under a token burst
 #     scripts/sh/bench.sh live         turn-band redraws while a command prints
 #     scripts/sh/bench.sh drawing      a drawer laying out the worst block it takes
 #     scripts/sh/bench.sh picture-wait the drawing thread while a formula's picture is made
 #     scripts/sh/bench.sh tex-slab     the host's kernel memory under TeX writing files
+#     scripts/sh/bench.sh MODE...      several modes in one run
 #
 # A budget that needs the host's TeX is measured only when its mode is named,
 # and there an absent TeX is a failure, not a skip. `tex-slab` is that mode: no
@@ -26,15 +29,16 @@
 # formula with one kept picture without TeX or the sandbox, so the session it
 # measures keeps sixteen math pictures on any runner. That copy and the probe
 # are built with the feature in the shared `target/`, copied into
-# `target/bench-math-stand-in/release/`, and the probe runs from there. The
-# default build follows at once, before any probe runs, so every run that
-# completes leaves `target/release/crucible`, which every other probe and a
-# release use, as the default build, and no probe runs it as the stand-in.
-# Both builds share every dependency, so the second costs one build and link
-# of the root package. A run stopped between the two, killed or failed (under
-# `set -e` a failed default build also leaves it), leaves the stand-in at
-# `target/release/crucible` until the next run, whose default build replaces
-# it.
+# `target/bench-math-stand-in/release/`, and the probe runs from there. When
+# other selected probes need the default `crucible`, the default build follows
+# at once before any probe runs; when only `mem-colour` was asked for, the
+# stand-in copy at `target/release/crucible` is removed after copying so a
+# stand-in binary is never left at `target/release/crucible`. Both builds share
+# every dependency, so when both run in one invocation the second costs one
+# build and link of the root package. A run stopped between the two, killed or
+# failed (under `set -e` a failed default build also leaves it), leaves the
+# stand-in at `target/release/crucible` until the next run, whose default build
+# replaces it.
 #
 # Output is split by stream, so one run serves a human and a pipeline at once:
 #
@@ -97,7 +101,7 @@ readonly BUDGETS=(
     "tex-slab|bench-tex-slab|kernel slab under TeX writing files, net of idle: each pair <= 128 MiB, median >= 8 MiB"
 )
 
-readonly MODES=(startup tools mem grep stream live drawing picture-wait tex-slab)
+readonly MODES=(startup tools mem mem-plain mem-colour grep stream live drawing picture-wait tex-slab)
 
 # Modes measured only when named, because they need what a runner may lack.
 readonly NAMED_ONLY=(tex-slab)
@@ -110,17 +114,26 @@ readonly STAND_IN_DIR=target/bench-math-stand-in/release
 # A probe's value and limit go into the JSON unquoted, so both must be numbers.
 readonly NUMERIC='^-?[0-9]+(\.[0-9]+)?$'
 
-mode=${1:-all}
-if [[ "$mode" != all ]]; then
-    known=0
-    for m in "${MODES[@]}"; do
-        [[ "$m" == "$mode" ]] && known=1
+if (($# == 0)); then
+    requested=(all)
+    mode=all
+else
+    requested=("$@")
+    for req in "${requested[@]}"; do
+        known=0
+        for m in "${MODES[@]}"; do
+            [[ "$m" == "$req" ]] && known=1
+        done
+        if ((!known)); then
+            printf 'unknown mode %q\nexpected one or more of: %s — or no argument, for all\n' \
+                "$req" "${MODES[*]}" >&2
+            exit 2
+        fi
     done
-    if ((!known)); then
-        printf 'unknown mode %q\nexpected one of: %s — or no argument, for all\n' \
-            "$mode" "${MODES[*]}" >&2
-        exit 2
-    fi
+    mode=$(
+        IFS=,
+        printf '%s' "${requested[*]}"
+    )
 fi
 
 named_only() {
@@ -131,30 +144,54 @@ named_only() {
     return 1
 }
 
+matches_requested() {
+    local entry_mode=$1 probe=$2 req
+    for req in "${requested[@]}"; do
+        if [[ "$req" == all ]]; then
+            ! named_only "$entry_mode" && return 0
+        elif [[ "$req" == "$entry_mode" ]]; then
+            return 0
+        elif [[ "$req" == mem-plain && "$probe" == bench-session-rss ]]; then
+            return 0
+        elif [[ "$req" == mem-colour && "$probe" == "$STAND_IN_PROBE" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 selected=()
 for entry in "${BUDGETS[@]}"; do
-    IFS='|' read -r m _ _ <<<"$entry"
-    if [[ "$mode" == "$m" ]] || { [[ "$mode" == all ]] && ! named_only "$m"; }; then
+    IFS='|' read -r m probe _ <<<"$entry"
+    if matches_requested "$m" "$probe"; then
         selected+=("$entry")
     fi
 done
 
 # One cargo invocation for every probe that exists, rather than one per probe:
 # the second build would be a no-op that still pays for cargo's startup.
+# `crucible` itself is built only when a selected probe spawns it (`startup`
+# and `bench-session-rss`); in-process probes skip linking `crucible`.
 build=()
+needs_crucible=0
 stand_in=0
 broker=0
 for entry in "${selected[@]}"; do
     IFS='|' read -r m probe _ <<<"$entry"
-    [[ -f "src/bin/$probe.rs" ]] && build+=("--bin=$probe")
-    [[ "$probe" == "$STAND_IN_PROBE" && -f "src/bin/$probe.rs" ]] && stand_in=1
+    if [[ "$probe" == "$STAND_IN_PROBE" ]]; then
+        [[ -f "src/bin/$probe.rs" ]] && stand_in=1
+    else
+        [[ -f "src/bin/$probe.rs" ]] && build+=("--bin=$probe")
+        if [[ "$m" == startup || "$probe" == bench-session-rss ]]; then
+            needs_crucible=1
+        fi
+    fi
     [[ "$m" == tex-slab ]] && broker=1
 done
 
 if ((stand_in)); then
     # In the shared target, so it reuses every dependency the default build
-    # compiles, then copied out of the default build's way: the default build
-    # below replaces what it left in `target/release/`.
+    # compiles, then copied out of the default build's way.
     echo "==> building the colour probe on the stand-in engine (release)" >&2
     cargo build --release --quiet --features bench-math-stand-in \
         "--bin=$STAND_IN_PROBE" --bin=crucible
@@ -163,15 +200,22 @@ if ((stand_in)); then
     mkdir -p "$STAND_IN_DIR"
     rm -f "$STAND_IN_DIR/$STAND_IN_PROBE" "$STAND_IN_DIR/crucible"
     cp "target/release/$STAND_IN_PROBE" target/release/crucible "$STAND_IN_DIR/"
+    if ((!needs_crucible)); then
+        # No default `crucible` build follows in this invocation, so remove the
+        # stand-in binary from `target/release/` immediately.
+        rm -f target/release/crucible
+    fi
 fi
 
-# Unconditional once the stand-in was built, and before any probe runs, so
-# `target/release/crucible` is the default build again whatever is measured.
-if ((stand_in || ${#build[@]})); then
+if ((needs_crucible)); then
+    build+=(--bin=crucible)
+fi
+
+if ((${#build[@]})); then
     # Release profile — fat LTO, one codegen unit, stripped. Measuring a debug
     # build answers a question nobody asked.
     echo "==> building probes (release)" >&2
-    cargo build --release --quiet "${build[@]}" --bin=crucible
+    cargo build --release --quiet --features bench-probes "${build[@]}"
 fi
 
 if ((broker)); then
