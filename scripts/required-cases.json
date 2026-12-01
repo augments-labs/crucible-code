@@ -13379,7 +13379,7 @@
       },
       "case": "a_diagram_at_the_caps_is_answered_inside_the_deadline_and_the_planted_quadratic_is_not",
       "source": "crates/crucible-tui-mermaid/tests/hostile.rs",
-      "body_sha256": "56e589a3445fac5807105cf64e13ab42ede881fbc05a9eec180d4f43b2441d94",
+      "body_sha256": "64efcf24c05351a6e491fb53c163344c4d8f3b3702fed14adc95a4e262df8998",
       "platforms": [
         "linux",
         "macos",
