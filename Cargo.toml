@@ -190,7 +190,7 @@ syntect = { version = "=5.3.0", default-features = false, features = [
 # picker nobody uses. This is the same collection `bat` draws on, packaged for
 # syntect, so the names in the list are the names a reader already has an
 # opinion about.
-two-face = { version = "=0.5.2", default-features = false, features = [
+two-face = { version = "=0.5.3", default-features = false, features = [
     # `syntect-fancy` and not `syntect-default-fancy`: the latter turns on
     # syntect's whole default set, which drags in HTML output, dump *creation*
     # and a YAML parser for compiling syntax definitions from source. None of
