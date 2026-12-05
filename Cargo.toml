@@ -295,7 +295,7 @@ uuid = { version = "=1.29.3", features = ["v7"] }
 # session records and release units are held to the content fingerprint it
 # takes. One audited implementation avoids partial handwritten digests, and the
 # crate has no runtime or platform dependencies.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 
 # The detached minisign signature the agent catalog is published with, checked
 # against the public keys compiled into the binary before a byte of the catalog
