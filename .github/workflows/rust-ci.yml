@@ -32,6 +32,18 @@ env:
 # the suite is chosen by hashing each test's name, so a test added lands in one
 # part without anyone listing it, and a section added to the Rust gate is run
 # by the job that names only what it leaves out.
+#
+# Only a push to dev or main, or a manual run, saves the Rust build caches
+# here; a pull request reads them and saves none. A pull request reads the
+# caches of the branch it merges into, and failing those main's. A push to a
+# feature branch builds nothing, so a manual run on one is what gives its pull
+# requests caches to read. The repository keeps 10 GB of caches in all,
+# dropping the least recently used: while every pull request saved its own
+# copy, those copies pushed out the ones on dev and most runs started from
+# nothing. A run saves only when no cache has its key yet, after a change to
+# the toolchain, a manifest, Cargo.lock or the build environment, or once the
+# one it had was evicted or went a week unread. The FreeBSD image is cached by
+# its own action, which saves it from whichever run misses it.
 jobs:
   linux-tests:
     name: Linux tests ${{ matrix.shard }}/4
@@ -49,10 +61,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: tests-ubuntu-latest
-          save-if: ${{ matrix.shard == 1 }}
+          save-if: ${{ github.event_name != 'pull_request' && matrix.shard == 1 }}
       # A prebuilt cargo-nextest, checked against its published checksum, in
       # seconds rather than the minutes building it would take.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.146
 
@@ -96,6 +108,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks-ubuntu-latest
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: scripts/sh/rust-checks.sh --skip tests,examples,required
       - uses: ./.github/actions/check-clean-worktree
 
@@ -110,33 +123,64 @@ jobs:
       fail-fast: false
       # macOS Intel and Windows ARM64 are the slowest platforms to test, so a
       # pull request leaves them to the run on dev that follows its merge,
-      # and compiles for Windows ARM64 in the job below instead. Apple silicon
-      # runs its tests in one part: macOS machines are the ones a run queues
-      # longest for, and a second one costs more waiting than it saves.
+      # and compiles for Windows ARM64 in the job below instead. A Free, Pro
+      # or Team account runs at most five macOS jobs at once, across all its
+      # runs. A run on dev or main asks for five, so it tests Apple silicon in
+      # one part. A pull request tests it in two and asks for three, so two
+      # pull requests running together can wait for a macOS machine. Windows
+      # runners are not held to that five-job cap, so Windows tests spread over
+      # four parts and run their documentation examples and required cases in
+      # `windows-required` alongside them.
       matrix:
         include: >-
           ${{ fromJSON(inputs.all-platforms && '[
           {"name": "macOS Intel", "os": "macos-15-intel", "shard": 1, "shards": 2},
           {"name": "macOS Intel", "os": "macos-15-intel", "shard": 2, "shards": 2},
           {"name": "macOS Apple silicon", "os": "macos-26", "shard": 1, "shards": 1},
-          {"name": "Windows x86_64", "os": "windows-latest", "shard": 1, "shards": 2},
-          {"name": "Windows x86_64", "os": "windows-latest", "shard": 2, "shards": 2},
-          {"name": "Windows ARM64", "os": "windows-11-arm", "shard": 1, "shards": 2},
-          {"name": "Windows ARM64", "os": "windows-11-arm", "shard": 2, "shards": 2}]' || '[
-          {"name": "macOS Apple silicon", "os": "macos-26", "shard": 1, "shards": 1},
-          {"name": "Windows x86_64", "os": "windows-latest", "shard": 1, "shards": 2},
-          {"name": "Windows x86_64", "os": "windows-latest", "shard": 2, "shards": 2}]') }}
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 1, "shards": 4},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 2, "shards": 4},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 3, "shards": 4},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 4, "shards": 4},
+          {"name": "Windows ARM64", "os": "windows-11-arm", "shard": 1, "shards": 4},
+          {"name": "Windows ARM64", "os": "windows-11-arm", "shard": 2, "shards": 4},
+          {"name": "Windows ARM64", "os": "windows-11-arm", "shard": 3, "shards": 4},
+          {"name": "Windows ARM64", "os": "windows-11-arm", "shard": 4, "shards": 4}]' || '[
+          {"name": "macOS Apple silicon", "os": "macos-26", "shard": 1, "shards": 2},
+          {"name": "macOS Apple silicon", "os": "macos-26", "shard": 2, "shards": 2},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 1, "shards": 4},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 2, "shards": 4},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 3, "shards": 4},
+          {"name": "Windows x86_64", "os": "windows-latest", "shard": 4, "shards": 4}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The tests write their scratch files under TEMP, which a Windows runner
+      # keeps on C:. On windows-latest the runner's own temporary directory
+      # is on D:, beside the checkout, and the tests ran faster with TEMP
+      # there; on windows-11-arm both are on C:, so the step does not run.
+      # D: makes no short 8.3 names, so the folder is given one and TEMP
+      # names it by it, as RUNNER~1 does in the C: profile path. Tests that
+      # a path reached through a short name is resolved before use catch a
+      # path left unresolved only when TEMP holds one.
+      - if: ${{ runner.os == 'Windows' && runner.arch == 'X64' }}
+        name: Keep temporary files on the disk the checkout is on
+        shell: pwsh
+        run: |
+          $long = Join-Path $env:RUNNER_TEMP 'crucible-temporary-files'
+          New-Item -ItemType Directory $long | Out-Null
+          fsutil file setshortname $long CRUCIB~1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $short = Join-Path $env:RUNNER_TEMP 'CRUCIB~1'
+          "TEMP=$short" >> $env:GITHUB_ENV
+          "TMP=$short" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: tests-${{ matrix.os }}
-          save-if: ${{ matrix.shard == 1 }}
+          save-if: ${{ github.event_name != 'pull_request' && matrix.shard == 1 }}
       # A prebuilt cargo-nextest, checked against its published checksum, in
       # seconds rather than the minutes building it would take.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.146
       - if: ${{ runner.os == 'Windows' }}
@@ -149,14 +193,82 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # On Windows, a common initialized MSYS parent prevents concurrent Git
       # Bash children from racing while creating their shared mount table
-      # (add_item EPERM). The documentation examples run beside the first part.
+      # (add_item EPERM). The tests run as the gate runs them; macOS runs its
+      # documentation examples and required cases beside the first part to stay
+      # within the five-job macOS concurrency cap, while Windows runs them in
+      # `windows-required` alongside the shards.
       - shell: bash
         run: |
-          cargo nextest run --workspace --locked --no-fail-fast --partition hash:${{ matrix.shard }}/${{ matrix.shards }}
-          if [[ ${{ matrix.shard }} == 1 ]]; then cargo test --workspace --locked --doc; fi
+          bash scripts/sh/rust-checks.sh --only tests --partition hash:${{ matrix.shard }}/${{ matrix.shards }}
+          if [[ ${{ matrix.shard }} == 1 && "${{ runner.os }}" != "Windows" ]]; then cargo test --workspace --locked --doc; fi
+        env:
+          CRUCIBLE_TEST_REQUIRE_ENFORCING_SANDBOX: 1
+      # A case whose manifest names this platform is reconciled where it runs,
+      # not only on Linux: a row narrowed to another platform or hollowed turns
+      # this job red instead of going unseen. macOS runs it here; Windows runs
+      # it in parallel in `windows-required`.
+      - name: Required cases
+        if: ${{ matrix.shard == 1 && runner.os != 'Windows' }}
+        shell: bash
+        run: bash scripts/sh/rust-checks.sh --only required
         env:
           CRUCIBLE_TEST_REQUIRE_ENFORCING_SANDBOX: 1
       - if: ${{ runner.os == 'Windows' && always() }}
+        name: Remove the native Windows sandbox setup
+        shell: pwsh
+        run: |
+          if (Test-Path .\target\debug\crucible-sandbox-broker.exe) {
+            & .\target\debug\crucible-sandbox-broker.exe --windows-sandbox-uninstall
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: ./.github/actions/check-clean-worktree
+
+  # Windows documentation examples and required cases run beside the test shards,
+  # matching `linux-required` so shard 1 does not pay for them serially.
+  windows-required:
+    name: ${{ matrix.name }} required cases
+    if: ${{ !inputs.docs-only }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(inputs.all-platforms && '[
+          {"name": "Windows x86_64", "os": "windows-latest"},
+          {"name": "Windows ARM64", "os": "windows-11-arm"}]' || '[
+          {"name": "Windows x86_64", "os": "windows-latest"}]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: ${{ runner.arch == 'X64' }}
+        name: Keep temporary files on the disk the checkout is on
+        shell: pwsh
+        run: |
+          $long = Join-Path $env:RUNNER_TEMP 'crucible-temporary-files'
+          New-Item -ItemType Directory $long | Out-Null
+          fsutil file setshortname $long CRUCIB~1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $short = Join-Path $env:RUNNER_TEMP 'CRUCIB~1'
+          "TEMP=$short" >> $env:GITHUB_ENV
+          "TMP=$short" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tests-${{ matrix.os }}
+          save-if: false
+      - name: Build and provision the native Windows sandbox
+        shell: pwsh
+        run: |
+          cargo build -p crucible-sandbox-broker --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\target\debug\crucible-sandbox-broker.exe --windows-sandbox-setup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - shell: bash
+        run: bash scripts/sh/rust-checks.sh --only examples,required
+        env:
+          CRUCIBLE_TEST_REQUIRE_ENFORCING_SANDBOX: 1
+      - if: ${{ always() }}
         name: Remove the native Windows sandbox setup
         shell: pwsh
         run: |
@@ -192,6 +304,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ${{ matrix.drill && 'checks-drill' || 'checks' }}-${{ matrix.os }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       # First, so its steps meet the job as they would in the drill's own job,
       # and every check after it runs whatever it found.
       - if: ${{ matrix.drill }}
@@ -225,6 +338,7 @@ jobs:
   # tests rather than the release, so the guest is most of what it waits on.
   freebsd-installer:
     name: FreeBSD installer
+    if: ${{ !inputs.docs-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -233,7 +347,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1.5.9
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           release: "14.4"
           usesh: true
@@ -264,7 +378,10 @@ jobs:
 
   # Windows ARM64 cannot be cross-built from Linux, so a pull request that
   # leaves its tests to dev still compiles every target there. It starts from
-  # the cache the full run on dev saves.
+  # the cache the full checks save, and saves none: a manual run that leaves
+  # out the other platforms runs it too, and what it saved first under the key
+  # those checks use would be an exact hit for them, so they would never save
+  # their own.
   windows-arm64-build:
     name: Windows ARM64 build
     if: ${{ !inputs.all-platforms && !inputs.docs-only }}
@@ -277,11 +394,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks-windows-11-arm
+          save-if: false
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - uses: ./.github/actions/check-clean-worktree
 
   rollback-drill:
     name: Rollback drill (${{ matrix.name }})
+    if: ${{ !inputs.docs-only }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -293,15 +412,19 @@ jobs:
           ${{ fromJSON(inputs.all-platforms && '[
           {"name": "Linux", "os": "ubuntu-latest"},
           {"name": "Windows x86_64", "os": "windows-latest"},
-          {"name": "Windows ARM64", "os": "windows-11-arm"}]' || inputs.docs-only && '[
-          {"name": "Linux", "os": "ubuntu-latest"}]' || '[
+          {"name": "Windows ARM64", "os": "windows-11-arm"}]' || '[
           {"name": "Linux", "os": "ubuntu-latest"},
           {"name": "Windows x86_64", "os": "windows-latest"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Reuses the platform's test dependency cache instead of saving a second
+      # copy for each OS, keeping total cache usage under GitHub's 10 GB limit.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tests-${{ matrix.os }}
+          save-if: false
       - uses: ./.github/actions/rollback-drill
       # A check whose only value is as a check, like the drill's self-test.
       - uses: ./.github/actions/check-clean-worktree

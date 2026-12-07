@@ -28,12 +28,18 @@ impl Version {
     /// of an install under way, the two codes they are refused with, one for a
     /// client without that capability and one for a conversation, and the move
     /// on an agent a login's connect can end on in their place, and the sixth
-    /// the command and the move that try the user's own program for a catalog
-    /// agent, and the part of the cache writes kept longer that a usage
-    /// reading counts. A test holds the number and what the frames are made
-    /// of together, so that one cannot move without the other being looked
-    /// at.
-    pub const CURRENT: Self = Self(6);
+    /// the words answering questions without stopping brings: the command,
+    /// the report of what waits, the outcome of an answer no turn was run for,
+    /// the two codes an answer is refused with, the `by` that says a prompt
+    /// is the application's own, and the rows a question's answer shows, the
+    /// seventh the words showing an image a turn named brings: the command
+    /// naming it by its path, and the outcome carrying it as a PNG or saying
+    /// why it is not shown, and the eighth the command and the move that try
+    /// the user's own program for a catalog agent, and the part of the cache
+    /// writes kept longer that a usage reading counts. A test holds the number
+    /// and what the frames are made of together, so that one cannot move
+    /// without the other being looked at.
+    pub const CURRENT: Self = Self(8);
 
     /// The revision numbered `number`, spoken or not.
     #[must_use]

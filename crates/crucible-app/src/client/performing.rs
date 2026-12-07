@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use crucible_client_api::{
     CacheOutcome, CleanOutcome, ClearOutcome, Command, EffortOutcome, ErrorCode, Forced,
-    LoginOutcome, LogoutOutcome, ModelOutcome, Name, NotesOutcome, Outcome, Palette, Problem,
-    Refusal, Request, Resource, Response, ResumeOutcome, SandboxOutcome, SettingOutcome,
-    SpeedOutcome, Standing, Theme, ThemeOutcome, Usage,
+    ImageRefused, LoginOutcome, LogoutOutcome, ModelOutcome, Name, NotesOutcome, Outcome, Palette,
+    Problem, Refusal, Request, Resource, Response, ResumeOutcome, SandboxOutcome, SettingOutcome,
+    Shown, SpeedOutcome, Standing, Theme, ThemeOutcome, Usage,
 };
 use crucible_runner::{Breakdown, PromptCacheCleanup};
 use crucible_runtime::Cancel;
@@ -17,7 +17,7 @@ use crucible_tools::Mode;
 use crucible_types::{PromptCacheResourceError, PromptCacheResourceRecord, SessionId};
 use crucible_workspace::Workspace;
 
-use super::{asking, reading};
+use super::{asking, images, reading};
 use crate::providers::{CredentialSource, Served, offered};
 use crate::remember::{self, RememberError};
 use crate::speed::Hastened;
@@ -165,6 +165,8 @@ pub enum Performed {
     /// runner holds them once it was asked. Only [`Command::AskLimits`] asks
     /// a vendor anything, and only as [`asking`](fn@super::asking) allows.
     Usage(Box<Usage>),
+    /// An image a turn named, as [`images::show`] answered it.
+    Image(Result<Shown, ImageRefused>),
     /// `/exit`.
     Leaving,
 }
@@ -178,7 +180,10 @@ pub enum Performed {
 /// asking, while that turn is stopped. Handed here they are refused by name and
 /// nothing is done: a decision that arrives as a command of its own finds
 /// nothing pending, whatever identity it names, and is refused as stale —
-/// here and at every other door, so a client reads one answer to it.
+/// here and at every other door, so a client reads one answer to it. An
+/// answer to questions held for later is refused as stale the same way: it is
+/// [`turn`](super::turn)'s, which delivers it, or [`answer`](super::answer)'s
+/// while a turn runs.
 ///
 /// The agent catalog commands are refused as [`ErrorCode::AgentsDoor`], here
 /// and at every other door: the agents door serves them, and no conversation
@@ -212,6 +217,9 @@ pub async fn perform(
         | Command::TryOwnAgent { .. } => Performed::Refused(ErrorCode::AgentsDoor.into()),
         // No turn is stopped here, so there is no action this could be about.
         Command::Decide(_) => Performed::Refused(ErrorCode::StaleDecision.into()),
+        // Nor is there a question here for an answer to name: a batch is
+        // answered where a turn can deliver it.
+        Command::Answer { .. } => Performed::Refused(ErrorCode::StaleQuestions.into()),
         Command::Clear => Performed::Cleared(clear(conversation, desk).await),
         Command::Resume(id) => Performed::Resumed(resume(conversation, desk, id).await),
         Command::SelectModel {
@@ -289,6 +297,19 @@ pub async fn perform(
             }
             None => asking::usage(conversation),
         },
+        // Decided as the read tool's call would be, by an engine of the
+        // session's mode and rules: what was allowed for the session alone is
+        // the runner's, so a file only such an allow reaches is not shown.
+        Command::ShowImage(image) => {
+            let mut permission = desk
+                .switching
+                .settings
+                .permission(conversation.settled().mode());
+            let (worker, lane) = (conversation.runner.worker(), &conversation.images);
+            Performed::Image(
+                images::show(image, desk.workspace, &mut permission, worker, lane).await,
+            )
+        }
         Command::Exit => Performed::Leaving,
     }
 }
@@ -331,6 +352,8 @@ pub fn keep(request: &Request, desk: &Desk<'_>) -> Performed {
         }
         // No action is pending here either, whatever a turn elsewhere waits on.
         Command::Decide(_) => Performed::Refused(ErrorCode::StaleDecision.into()),
+        // Nor a question, whatever the registry a turn delivers from holds.
+        Command::Answer { .. } => Performed::Refused(ErrorCode::StaleQuestions.into()),
         // The agents door serves the install commands and no conversation is
         // part of it, so this door will never serve them: a client is told
         // which door does, not to come back.
@@ -367,6 +390,7 @@ pub fn keep(request: &Request, desk: &Desk<'_>) -> Performed {
         | Command::Context
         | Command::Usage
         | Command::AskLimits
+        | Command::ShowImage(_)
         | Command::Exit => Performed::Refused(ErrorCode::Busy.into()),
     }
 }
@@ -536,6 +560,9 @@ impl Performed {
                 ..reading::context(model, breakdown)
             }),
             Self::Usage(usage) => Outcome::Usage(usage.as_ref().clone()),
+            // Already the contract's values: the route answers in them, so
+            // there is nothing of the application's to cut down.
+            Self::Image(image) => Outcome::Image(image.clone()),
             Self::Leaving => Outcome::Leaving,
         }
     }

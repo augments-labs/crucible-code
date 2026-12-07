@@ -47,11 +47,13 @@ const TERMINALS: [(u8, u8, u8); 7] = [
 ];
 
 /// The slots that take the ground, in the order a row of them is built.
-const DIFF: [Slot; 4] = [
+const DIFF: [Slot; 6] = [
     Slot::Removed,
     Slot::RemovedNumber,
+    Slot::RemovedWord,
     Slot::Added,
     Slot::AddedNumber,
+    Slot::AddedWord,
 ];
 
 /// Every slot there is.
@@ -59,7 +61,7 @@ const DIFF: [Slot; 4] = [
 /// The `match` below is what keeps this list honest: a slot added to the enum
 /// stops it compiling until it has been given a place here, which is to say
 /// until its colour has been checked against both grounds.
-fn all() -> [Slot; 40] {
+fn all() -> [Slot; 45] {
     /// Where a slot sits in the list.
     fn place(slot: Slot) -> usize {
         match slot {
@@ -103,6 +105,11 @@ fn all() -> [Slot; 40] {
             Slot::ArgumentPath => 37,
             Slot::ArgumentAddress => 38,
             Slot::ArgumentCommand => 39,
+            Slot::RemovedWord => 40,
+            Slot::AddedWord => 41,
+            Slot::RemovedCount => 42,
+            Slot::AddedCount => 43,
+            Slot::BoldEmphasis => 44,
         }
     }
 
@@ -147,6 +154,11 @@ fn all() -> [Slot; 40] {
         Slot::ArgumentPath,
         Slot::ArgumentAddress,
         Slot::ArgumentCommand,
+        Slot::RemovedWord,
+        Slot::AddedWord,
+        Slot::RemovedCount,
+        Slot::AddedCount,
+        Slot::BoldEmphasis,
     ];
 
     for (index, slot) in slots.into_iter().enumerate() {
@@ -485,9 +497,10 @@ fn the_slots_without_a_hue_are_the_ones_that_meant_not_to_have_one() {
     // the reader's own foreground and Quiet is their theme's answer to "subdued
     // on this ground", which is the one judgement worth deferring to. Cut is
     // whichever of those two the pointer has made it, so it has no hue of its
-    // own at either end. Emphasis, Struck, Doing and Bold are that same
-    // foreground with an attribute on it -- a slant, a line through it, and
-    // weight -- so what they are legible against is whatever Plain was. A link
+    // own at either end. Emphasis, Struck, Doing, Bold and BoldEmphasis are
+    // that same foreground with an attribute on it -- a slant, a line through
+    // it, weight, and weight with a slant -- so what they are legible against
+    // is whatever Plain was. A link
     // is not among them: it wears the accent under its line, and is checked
     // with the hues. The band takes a ground and writes no ink at all, so the
     // words on it stay theirs, and its mark is the same band. The six code
@@ -538,6 +551,7 @@ fn the_slots_without_a_hue_are_the_ones_that_meant_not_to_have_one() {
             Slot::ArgumentPath,
             Slot::ArgumentAddress,
             Slot::ArgumentCommand,
+            Slot::BoldEmphasis,
         ]
     );
 }
@@ -737,6 +751,34 @@ fn bold_is_weight_and_no_colour_in_every_theme_and_at_every_rung() {
         }
         assert_eq!(
             wearing(Depth::Off, theme, None).open(Slot::Bold).as_str(),
+            "",
+            "{theme:?} with colour off"
+        );
+    }
+}
+
+#[test]
+fn weight_with_a_slant_is_both_attributes_in_every_theme_design_and_rung() {
+    // A phrase raised and leant on at once shows both, and spends no hue for
+    // the reason weight alone spends none.
+    for theme in THEMES {
+        for design in [Design::Calm, Design::Balanced, Design::Rich] {
+            for depth in [Depth::Exact, Depth::Indexed, Depth::Basic] {
+                let palette = Palette {
+                    design,
+                    ..wearing(depth, theme, None)
+                };
+                assert_eq!(
+                    palette.open(Slot::BoldEmphasis).as_str(),
+                    "\x1b[1;3m",
+                    "{theme:?} in {design:?} at {depth:?}"
+                );
+            }
+        }
+        assert_eq!(
+            wearing(Depth::Off, theme, None)
+                .open(Slot::BoldEmphasis)
+                .as_str(),
             "",
             "{theme:?} with colour off"
         );
@@ -1065,4 +1107,204 @@ fn a_palette_nobody_chose_a_design_for_is_calm() {
         .design(),
         Design::Calm
     );
+}
+
+#[test]
+fn every_slot_has_a_class_of_its_own_that_a_picture_can_name() {
+    // A picture names its inks by class and the palette is applied when it is
+    // rasterised, so two slots sharing a class would be one ink there, and a
+    // class with anything but letters in it is not a name a stylesheet takes.
+    let classes: Vec<&str> = all().map(Slot::class).to_vec();
+    for (slot, class) in all().into_iter().zip(&classes) {
+        assert!(!class.is_empty(), "{slot:?} has no class");
+        assert!(
+            class.chars().all(|letter| letter.is_ascii_alphabetic()),
+            "{slot:?}'s class {class:?} is not letters alone"
+        );
+        assert_eq!(
+            *class,
+            format!("{slot:?}"),
+            "a class is the variant's own name"
+        );
+    }
+    let mut unique = classes.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), classes.len(), "two slots share a class");
+}
+
+#[test]
+fn a_word_a_change_raised_wears_its_lines_ground_in_weight_and_underline() {
+    // A word emphasised inside a changed line stays on that line's ground, so
+    // the line still reads as one change, and is raised by attributes alone:
+    // weight and a line under it, the same bytes at every rung.
+    for theme in THEMES {
+        for depth in [Depth::Exact, Depth::Indexed, Depth::Basic] {
+            let palette = wearing(depth, theme, None);
+            for (line, word) in [
+                (Slot::Removed, Slot::RemovedWord),
+                (Slot::Added, Slot::AddedWord),
+            ] {
+                let (line, word) = (palette.open(line), palette.open(word));
+                let (line, word) = (line.as_str(), word.as_str());
+                assert_eq!(
+                    sets(word),
+                    sets(line),
+                    "{theme:?} at {depth:?}: {word:?} is not on {line:?}'s ground and ink"
+                );
+                assert!(
+                    word.starts_with("\x1b[1;4;"),
+                    "{theme:?} at {depth:?}: {word:?} is not bold and underlined"
+                );
+            }
+        }
+    }
+    let off = wearing(Depth::Off, Theme::Dark, None);
+    assert_eq!(off.open(Slot::RemovedWord).as_str(), "");
+    assert_eq!(off.open(Slot::AddedWord).as_str(), "");
+}
+
+#[test]
+fn a_count_in_a_summary_of_a_change_is_bold_in_its_sides_hue_on_no_ground() {
+    // The summary a change opens on counts each side in that side's colour,
+    // among plain words on the reader's own ground: so no ground, weight at
+    // every rung, and never one ink for both sides.
+    let bold = |sequence: &str| sequence.replacen("\x1b[", "\x1b[1;", 1);
+
+    for theme in THEMES {
+        let tones = theme.tones();
+        for depth in [Depth::Exact, Depth::Indexed, Depth::Basic] {
+            let palette = wearing(depth, theme, None);
+            let (added, removed) = (
+                palette.open(Slot::AddedCount),
+                palette.open(Slot::RemovedCount),
+            );
+            let (added, removed) = (added.as_str(), removed.as_str());
+            assert_ne!(added, removed, "{theme:?} at {depth:?}: one ink for both");
+
+            // The hue is one the table already spends on that side: the
+            // number's where it clears the ground with no ground of its own
+            // under it, and the table's green and its trouble where it does
+            // not, which is Dark, the table a light terminal can be handed,
+            // and the sixteen, whose numbers are white on a ground. The
+            // table that is the sixteen at every rung is held to them at
+            // every rung: two named inks compare as equal whatever they are.
+            let own = theme == Theme::Dark || theme == Theme::Ansi || depth == Depth::Basic;
+            for (count, number, hue) in [
+                (added, Slot::AddedNumber, tones.green),
+                (removed, Slot::RemovedNumber, tones.trouble),
+            ] {
+                let (ink, ground) = sets(count);
+                assert_eq!(ground, Sets::Nothing, "{theme:?} at {depth:?}: {count:?}");
+                assert!(
+                    count.starts_with("\x1b[1;"),
+                    "{theme:?} at {depth:?}: {count:?} is not bold"
+                );
+                if own {
+                    let hue = match depth {
+                        Depth::Exact => hue.exact,
+                        Depth::Indexed => hue.indexed,
+                        Depth::Basic | Depth::Off => hue.basic,
+                    };
+                    assert_eq!(count, bold(hue), "{theme:?} at {depth:?}");
+                } else {
+                    assert_eq!(
+                        ink,
+                        sets(palette.open(number).as_str()).0,
+                        "{theme:?} at {depth:?}: {count:?} left its number's hue"
+                    );
+                }
+            }
+        }
+    }
+    let off = wearing(Depth::Off, Theme::Dark, None);
+    assert_eq!(off.open(Slot::AddedCount).as_str(), "");
+    assert_eq!(off.open(Slot::RemovedCount).as_str(), "");
+}
+
+#[test]
+fn every_slot_a_picture_is_inked_in_is_every_slot_there_is() {
+    assert_eq!(Slot::EVERY, all());
+}
+
+#[test]
+fn an_ansi_picture_is_inked_in_xterms_sixteen_and_against_the_reported_ground() {
+    let truecolor = environment(&[("COLORTERM", "truecolor")]);
+    let ink = |ground, slot: Slot| {
+        let identity = Palette::resolve(true, Theme::Ansi, ground, &truecolor).identity();
+        identity
+            .inks()
+            .into_iter()
+            .find(|(class, _)| *class == slot.class())
+            .map(|(_, ink)| ink)
+    };
+
+    // The accent under ansi is the terminal's own cyan, which xterm draws as
+    // this; a picture has no terminal to ask, so it takes xterm's value.
+    assert_eq!(ink(None, Slot::Accent), Some([0, 205, 205]));
+    // The reader's own foreground stands out from the ground they reported,
+    // and from the dark ground ansi is drawn for where they reported none.
+    assert_eq!(ink(Some((255, 255, 255)), Slot::Plain), Some([0, 0, 0]));
+    assert_eq!(ink(Some((30, 30, 30)), Slot::Plain), Some([255, 255, 255]));
+    assert_eq!(ink(None, Slot::Plain), Some([255, 255, 255]));
+}
+
+#[test]
+fn a_picture_is_inked_in_the_exact_colour_its_slot_is_written_in() {
+    let truecolor = environment(&[("COLORTERM", "truecolor")]);
+    let palette = Palette::resolve(true, Theme::Dark, None, &truecolor);
+    let written = palette.open(Slot::Accent);
+    let inks = palette.identity().inks();
+    let accent = inks
+        .iter()
+        .find(|(class, _)| *class == "Accent")
+        .map(|(_, ink)| *ink);
+    let [red, green, blue] = accent.unwrap_or_default();
+
+    assert!(
+        written
+            .as_str()
+            .contains(&format!("38;2;{red};{green};{blue}")),
+        "{:?} against {accent:?}",
+        written.as_str()
+    );
+    assert_eq!(inks.len(), Slot::EVERY.len());
+}
+
+#[test]
+fn palettes_differing_only_in_design_depth_or_ground_wear_a_picture_differently() {
+    // Each changes an ink a picture is drawn in, so each parts two
+    // identities, and so the keys pictures are kept under, on its own.
+    let truecolor = environment(&[("COLORTERM", "truecolor")]);
+    let indexed = environment(&[("TERM", "xterm-256color")]);
+    let identity = Palette::resolve(true, Theme::Dark, None, &truecolor).identity();
+    let others = [
+        (
+            "design",
+            Palette::resolve(true, Theme::Dark, None, &truecolor)
+                .designing(Design::Rich)
+                .identity(),
+        ),
+        (
+            "depth",
+            Palette::resolve(true, Theme::Dark, None, &indexed).identity(),
+        ),
+        (
+            "ground",
+            Palette::resolve(true, Theme::Dark, Some((255, 255, 255)), &truecolor).identity(),
+        ),
+    ];
+
+    for (differs, other) in others {
+        assert_ne!(other, identity, "differing in its {differs} alone");
+    }
+}
+
+#[test]
+fn no_picture_is_drawn_where_no_colour_is_written() {
+    let palette = Palette::resolve(false, Theme::Dark, None, &environment(&[]));
+    assert!(!palette.identity().draws());
+    let truecolor = environment(&[("COLORTERM", "truecolor")]);
+    let coloured = Palette::resolve(true, Theme::Dark, None, &truecolor);
+    assert!(coloured.identity().draws());
 }

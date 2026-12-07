@@ -1,5 +1,6 @@
 //! What a transcript cut down to a row, shown whole: a rule, and under it each
-//! result behind the line of the call it answers.
+//! result behind the line of the call it answers, and after the results the
+//! source of each block the transcript drew in place of its text.
 //!
 //! **Rows, not a screen.** Like every component here this hands back rows and
 //! draws nothing. What is on screen at the moment somebody asks is the caller's
@@ -7,6 +8,16 @@
 //! is that they are taken back rather than written down. A result is already in
 //! the record as the row that could not say it; the same text committed a second
 //! time would be a transcript that says everything twice.
+//!
+//! **Results, then sources.** A source is shown the way a result is: a heading
+//! line, here the word the block is drawn under, and the whole of its text
+//! under it. The caller lays the results first and the sources after them, and
+//! says how many of the last items are sources, which is all the window needs
+//! to know to count them apart. They are [`Shown`]s like any other, so they
+//! borrow from where the record keeps them and nothing is copied into the view.
+//! An image a turn named is a source like these: its heading is `image` and
+//! its text the path it was named by, whether its picture was shown or not, so
+//! a refused image can still be found and opened by hand.
 //!
 //! **The complete text.** Explicit line breaks stay in place, and a line too
 //! wide for the window continues on rows below it. The transcript already
@@ -27,8 +38,12 @@
 //! see more` is true when there are rows the window did not reach and false
 //! when there are not, and a row that says it either way is one nobody can
 //! believe the rest of the time. `←→ result 2 of 7` is said only where there is
-//! both a window to move and another result to move it to, and counts the
-//! result at the top of the window, newest first. Where the row is wider than
+//! both a window to move and another item to move it to, and counts the
+//! item at the top of the window, newest first: `←→ source 2 of 3` once that
+//! item is a source, counted among the sources and not among everything.
+//! `enter to resize` is said only where the caller says Enter resizes the item
+//! at the top of the window, a picture's source in a full screen, and stands
+//! next to the way out, scrolling or not. Where the row is wider than
 //! the window it loses whole segments from the right, so what is left still
 //! says something true, and `esc to close` is the one it never loses. Its
 //! arrows and the mark parting its segments are the session's glyphs, so with
@@ -38,6 +53,7 @@
 use crate::color::Slot;
 use crate::glyphs::Glyphs;
 use crate::row::Row;
+use crate::terminal::Size;
 use crate::width::{clip, columns as wide};
 
 /// Rows spent on everything that is not a result: the rule, the blank under it,
@@ -46,6 +62,9 @@ const CHROME: usize = 4;
 
 /// The one key always worth naming.
 const CLOSE: &str = "esc to close";
+
+/// The key that resizes a picture at the top of the window.
+const RESIZE: &str = "enter to resize";
 
 /// The keys that move the window, named where it did not reach the end, after
 /// the arrows that walk it.
@@ -139,7 +158,15 @@ impl Expanded<'_> {
     /// whole of what was cut short while hiding that it was cut twice.
     #[must_use]
     pub fn within(&self, columns: usize, room: usize, glyphs: Glyphs) -> Vec<Row> {
-        self.within_measured(&self.lengths(columns), columns, room, glyphs)
+        self.within_measured(
+            &self.lengths(columns),
+            Size {
+                columns,
+                rows: room,
+            },
+            glyphs,
+            0,
+        )
     }
 
     /// [`Expanded::within`], for a caller that already knows how many rows
@@ -155,9 +182,32 @@ impl Expanded<'_> {
     pub fn within_measured(
         &self,
         lengths: &[usize],
-        columns: usize,
-        room: usize,
+        size: Size,
         glyphs: Glyphs,
+        sources: usize,
+    ) -> Vec<Row> {
+        self.within_resizing(lengths, size, glyphs, sources, |_| false)
+    }
+
+    /// [`Expanded::within_measured`], for a caller whose Enter resizes some of
+    /// the items: `resizes` is asked once, of the item at the top of the
+    /// window, counted from nought in [`Expanded::shown`], and the footer
+    /// names `enter to resize` only where it answers yes.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    // The four `within_measured` takes and the one question only a caller
+    // whose Enter resizes can answer: a struct for the two last would exist
+    // only to satisfy the count.
+    pub fn within_resizing(
+        &self,
+        lengths: &[usize],
+        Size {
+            columns,
+            rows: room,
+        }: Size,
+        glyphs: Glyphs,
+        sources: usize,
+        resizes: impl FnOnce(usize) -> bool,
     ) -> Vec<Row> {
         let Some(held) = room.checked_sub(CHROME).filter(|held| *held > 0) else {
             return Vec::new();
@@ -211,7 +261,13 @@ impl Expanded<'_> {
         rows.extend(laid.into_iter().skip(skipped).take(held));
 
         rows.push(Row::new());
-        let footer = footer(scrolls, top, self.shown.len(), columns, glyphs);
+        let at = Top {
+            at: top,
+            of: self.shown.len(),
+            sources,
+            resizes: resizes(top.saturating_sub(1)),
+        };
+        let footer = footer(scrolls, at, columns, glyphs);
         rows.push(Row::new().then(Slot::Quiet, footer));
 
         rows
@@ -246,22 +302,54 @@ fn lay(at: usize, shown: &Shown<'_>, columns: usize, rows: &mut Vec<Row>) {
     }
 }
 
+/// Which item is at the top of the window, counted from one with the newest as
+/// one, and of how many; the last `sources` of the items are sources; and
+/// whether Enter resizes it.
+#[derive(Clone, Copy)]
+struct Top {
+    at: usize,
+    of: usize,
+    sources: usize,
+    resizes: bool,
+}
+
 /// The row under the window, saying only what is true of it: the way out, the
-/// keys that move the window where there is somewhere to move it, and which of
-/// `of` results is at its top where there is another to step to.
-fn footer(scrolls: bool, top: usize, of: usize, columns: usize, glyphs: Glyphs) -> String {
+/// key that resizes the item at its top where it is a picture, the keys that
+/// move the window where there is somewhere to move it, and which item is at
+/// its top where there is another to step to: a result among the results, or
+/// a source among the sources.
+fn footer(scrolls: bool, top: Top, columns: usize, glyphs: Glyphs) -> String {
+    let Top {
+        at: top,
+        of,
+        sources,
+        resizes,
+    } = top;
     // A window too narrow even for the way out keeps as much of it as fits,
     // and nothing after it.
     let mut said = clip(CLOSE, columns).to_owned();
+    let parted = format!(" {} ", glyphs.dot());
+    // Whether or not the window moves: the picture is there to resize either
+    // way, and a key named only some of the time would read as one that
+    // works only some of the time.
+    if resizes && wide(&said) + wide(&parted) + wide(RESIZE) <= columns {
+        said.push_str(&parted);
+        said.push_str(RESIZE);
+    }
     if !scrolls {
         return said;
     }
 
-    let parted = format!(" {} ", glyphs.dot());
     let (up, down) = glyphs.walking();
     let (newer, older) = glyphs.stepping();
     let more = format!("{up}{down} {MORE}");
-    let counted = (of > 1).then(|| format!("{newer}{older} result {top} of {of}"));
+    // The sources are the last of the items, so the item at the top is one of
+    // them once it is past the results, and is counted among them from one.
+    let results = of.saturating_sub(sources);
+    let counted = (of > 1).then(|| match top.checked_sub(results).filter(|at| *at > 0) {
+        Some(at) => format!("{newer}{older} source {at} of {sources}"),
+        None => format!("{newer}{older} result {top} of {results}"),
+    });
     for segment in std::iter::once(more).chain(counted) {
         // Whole segments or none, from the right: half of a key's name is not
         // a key anybody can press, and a count cut short reads as a different

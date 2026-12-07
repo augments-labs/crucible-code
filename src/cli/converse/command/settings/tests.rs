@@ -76,6 +76,60 @@ fn walk_to(panel: &mut Panel, label: &str) {
     panic!("no row is labelled {label}");
 }
 
+/// An environment the launch was given holding exactly these variables.
+fn launched(pairs: &[(&str, &str)]) -> crucible_app::providers::Lookup {
+    let held: Vec<(String, String)> = pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    Box::new(move |wanted| {
+        held.iter()
+            .find(|(name, _)| name == wanted)
+            .map(|(_, value)| value.clone())
+    })
+}
+
+/// The row labelled `label`, as the panel draws it.
+fn row_of(rows: &[String], label: &str) -> String {
+    rows.iter()
+        .find(|row| row.contains(label))
+        .cloned()
+        .unwrap_or_else(|| panic!("no {label} row in {rows:#?}"))
+}
+
+/// Where the pictures row is in `panel`.
+fn images_at(panel: &Panel) -> usize {
+    panel
+        .lines
+        .iter()
+        .position(|line| line.row.id() == crucible_config::RowId::Images)
+        .expect("a pictures row")
+}
+
+/// Where the math row is in `panel`.
+fn math_at(panel: &Panel) -> usize {
+    panel
+        .lines
+        .iter()
+        .position(|line| line.row.id() == crucible_config::RowId::Math)
+        .expect("a math row")
+}
+
+/// Where the diagrams row is in `panel`.
+fn diagrams_at(panel: &Panel) -> usize {
+    panel
+        .lines
+        .iter()
+        .position(|line| line.row.id() == crucible_config::RowId::Diagrams)
+        .expect("a diagrams row")
+}
+
+/// A style read as though the session ran on Linux, where the support table's
+/// cells were judged, so a test about a drawn cell holds on every host.
+fn on_linux() -> Style {
+    Style::plain().running_on(crucible_tui::graphics::Platform::Linux)
+}
+
 #[test]
 fn settings_tabs_switch_with_tab_shift_tab_and_the_arrows() {
     let terms = plain();
@@ -310,10 +364,14 @@ fn the_settings_panel_fits_every_width_and_height_or_draws_nothing() {
     let mut drew_narrow = false;
     for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
         for view in &views {
+            let mut panel = Panel::new(&terms, &counted);
+            view(&mut panel);
+            let initial_scrolled = panel.scrolled;
+            let initial_furthest = panel.furthest;
             for columns in 1..=200 {
                 for room in [1, 4, 8, 12, 16, 24, 60] {
-                    let mut panel = Panel::new(&terms, &counted);
-                    view(&mut panel);
+                    panel.scrolled = initial_scrolled;
+                    panel.furthest = initial_furthest;
                     let (rows, caret) = panel.laid(columns, room, glyphs);
                     assert!(rows.len() <= room, "{columns}x{room}: {:#?}", text(&rows));
                     for row in &rows {
@@ -381,6 +439,9 @@ fn running(
         RowId::ToolDetail => Some(terms.style().args(1000).to_string()),
         RowId::Send => Some(format!("{:?}", terms.sending.get())),
         RowId::PinAfter => Some(terms.pinning.get().as_secs().to_string()),
+        RowId::Images => Some(format!("{:?}", renderer.capability())),
+        RowId::Math => Some(format!("{:?}", renderer.math_mode())),
+        RowId::Diagrams => Some(format!("{:?}", renderer.diagrams_mode())),
         RowId::Colour
         | RowId::ScreenMode
         | RowId::Tone
@@ -419,7 +480,7 @@ fn other(line: &Line) -> String {
         ),
         Values::Named => crucible_tui::syntax::every_theme()
             .into_iter()
-            .find(|name| *name != line.value && *name != crucible_tui::syntax::THEME_UNLESS_SAID),
+            .find(|name| *name != line.value),
     }
     .unwrap_or_else(|| panic!("{} offers one value", line.row.label()))
 }
@@ -427,7 +488,12 @@ fn other(line: &Line) -> String {
 #[test]
 fn every_settings_row_that_applies_at_once_changes_the_running_value() {
     let sample = Sample::new("settings-live");
-    let terms = keeping(&sample);
+    // In Kitty, where a protocol named is drawn at once.
+    let terms = Terms {
+        style: std::cell::Cell::new(on_linux()),
+        environment: launched(&[("KITTY_WINDOW_ID", "1")]),
+        ..keeping(&sample)
+    };
     let counted = counted();
     let mut renderer = Renderer::new(Recording::new(80, 24));
     // As the start leaves it, where no file says otherwise: the rail on and
@@ -443,11 +509,11 @@ fn every_settings_row_that_applies_at_once_changes_the_running_value() {
     for at in 0..panel.lines.len() {
         let line = panel.lines.get(at).expect("a row is there");
         let (id, label) = (line.row.id(), line.row.label());
-        if takes(id) != Takes::Now {
+        let word = other(line);
+        if takes(id, &word) != Takes::Now {
             continue;
         }
         let before = running(id, &renderer, &terms);
-        let word = other(line);
         panel.asked = Some((at, word.clone()));
         settle(&mut renderer, &terms, &mut panel);
         let after = running(id, &renderer, &terms);
@@ -470,7 +536,8 @@ fn every_settings_row_that_applies_at_once_changes_the_running_value() {
 fn the_settings_rows_that_apply_at_once_are_these() {
     let live: Vec<&str> = crucible_config::rows()
         .iter()
-        .filter(|row| takes(row.id()) == Takes::Now)
+        // As a row first stands: pictures at `auto` wait for a start.
+        .filter(|row| takes(row.id(), row.usual().unwrap_or_default()) == Takes::Now)
         .map(crucible_config::Row::label)
         .collect();
     assert_eq!(
@@ -484,7 +551,9 @@ fn the_settings_rows_that_apply_at_once_are_these() {
             "Scroll rail",
             "Seconds before a call pins",
             "Mouse scroll speed",
-            "Send with"
+            "Send with",
+            "Math",
+            "Diagrams"
         ]
     );
 }
@@ -871,4 +940,511 @@ fn in_fullscreen_mode_the_scroll_rail_row_is_neither_locked_nor_said_to_be_nativ
         !rows.iter().any(|row| row.contains("fullscreen mode only")),
         "{rows:#?}"
     );
+}
+
+#[test]
+fn the_images_row_at_auto_says_it_applies_at_next_start() {
+    let terms = plain();
+    let counted = counted();
+    let mut panel = Panel::new(&terms, &counted);
+
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(
+        row_of(&rows, "Images").ends_with("auto · applies at next start"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_protocol_named_on_the_images_row_is_drawn_at_once_and_off_is_text_at_once() {
+    let sample = Sample::new("settings-images-at-once");
+    let terms = Terms {
+        style: std::cell::Cell::new(on_linux()),
+        environment: launched(&[("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "1")]),
+        ..keeping(&sample)
+    };
+    let counted = counted();
+    let mut terminal = Recording::new(80, 24);
+    let cell = crucible_tui::graphics::Cell {
+        width: 9,
+        height: 18,
+    };
+    terminal.measures(Some(cell));
+    let mut renderer = Renderer::new(terminal);
+    let mut panel = Panel::new(&terms, &counted);
+    let at = images_at(&panel);
+
+    panel.asked = Some((at, "kitty".to_owned()));
+    let left = settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(
+        renderer.capability(),
+        crucible_tui::graphics::Capability::Graphics {
+            protocol: crucible_tui::graphics::Protocol::Kitty,
+            cell
+        }
+    );
+    assert_eq!(left.as_deref(), Some("Images set to kitty"));
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(row_of(&rows, "Images").ends_with("kitty"), "{rows:#?}");
+
+    panel.asked = Some((at, "off".to_owned()));
+    let left = settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(
+        renderer.capability(),
+        crucible_tui::graphics::Capability::Text
+    );
+    assert_eq!(left.as_deref(), Some("Images set to off"));
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(row_of(&rows, "Images").ends_with("off"), "{rows:#?}");
+}
+
+#[test]
+fn a_protocol_named_where_input_is_not_a_terminal_draws_text() {
+    let sample = Sample::new("settings-images-no-input");
+    // Started with its input redirected, where a start asks nothing.
+    let terms = Terms {
+        style: std::cell::Cell::new(on_linux().reading_from(false)),
+        environment: launched(&[("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "1")]),
+        ..keeping(&sample)
+    };
+    let counted = counted();
+    let mut terminal = Recording::new(80, 24);
+    terminal.measures(Some(crucible_tui::graphics::Cell {
+        width: 9,
+        height: 18,
+    }));
+    let mut renderer = Renderer::new(terminal);
+    let mut panel = Panel::new(&terms, &counted);
+    let at = images_at(&panel);
+
+    panel.asked = Some((at, "kitty".to_owned()));
+    settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(
+        renderer.capability(),
+        crucible_tui::graphics::Capability::Text
+    );
+}
+
+#[test]
+fn an_images_auto_the_file_cannot_take_leaves_what_is_drawn() {
+    let sample = Sample::new("settings-images-auto-unwritable");
+    let terms = Terms {
+        environment: launched(&[("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "1")]),
+        ..keeping(&sample)
+    };
+    // Something that is not a file stands where the file goes, so no write
+    // can land there whoever runs the test.
+    std::fs::create_dir_all(sample.user_file()).expect("a directory in the file's place");
+    let counted = counted();
+    let mut renderer = Renderer::new(Recording::new(80, 24));
+    // As a start leaves it where Kitty answered its question.
+    let drawn_with = crucible_tui::graphics::Capability::Graphics {
+        protocol: crucible_tui::graphics::Protocol::Kitty,
+        cell: crucible_tui::graphics::Cell {
+            width: 9,
+            height: 18,
+        },
+    };
+    renderer.images(drawn_with);
+    let mut panel = Panel::new(&terms, &counted);
+    let at = images_at(&panel);
+
+    panel.asked = Some((at, "auto".to_owned()));
+    settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(renderer.capability(), drawn_with);
+    let note = panel.note.clone().unwrap_or_default();
+    assert!(note.starts_with("! not written: "), "{note}");
+    assert!(!note.contains("in force"), "{note}");
+}
+
+#[test]
+fn a_protocol_only_fullscreen_draws_says_it_is_not_available_in_native_mode() {
+    let sample = Sample::new("settings-images-native");
+    // WezTerm, drawn on directly: iTerm2's pictures drew right on a screen of
+    // crucible's own and lost their top after a resize in the terminal's.
+    let terms = Terms {
+        style: std::cell::Cell::new(on_linux()),
+        settings: sample.user(r#"{"output": {"screen": "native", "images": "iterm2"}}"#),
+        environment: launched(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "WezTerm")]),
+        ..keeping(&sample)
+    };
+    let counted = counted();
+    let mut panel = Panel::new(&terms, &counted);
+
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(
+        row_of(&rows, "Images").ends_with("iterm2 · not available in native mode"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_protocol_only_native_draws_says_it_is_not_available_in_fullscreen_mode() {
+    let sample = Sample::new("settings-images-fullscreen");
+    // Kitty behind tmux that passes sequences through, which drew right only
+    // in the terminal's own buffer.
+    let terms = Terms {
+        style: std::cell::Cell::new(on_linux().passing(crucible_tui::graphics::Passthrough::On)),
+        settings: sample.user(r#"{"output": {"screen": "fullscreen", "images": "kitty"}}"#),
+        environment: launched(&[
+            ("TERM", "tmux-256color"),
+            ("TMUX", "/tmp/tmux-1000/default,1234,0"),
+            ("KITTY_WINDOW_ID", "1"),
+        ]),
+        ..keeping(&sample)
+    };
+    let counted = counted();
+    let mut panel = Panel::new(&terms, &counted);
+
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(
+        row_of(&rows, "Images").ends_with("kitty · not available in fullscreen mode"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_protocol_neither_mode_draws_says_it_is_not_available() {
+    let sample = Sample::new("settings-images-nowhere");
+    // Windows draws text this release, in either mode, whatever the terminal.
+    let terms = Terms {
+        style: std::cell::Cell::new(
+            Style::plain().running_on(crucible_tui::graphics::Platform::Windows),
+        ),
+        settings: sample.user(r#"{"output": {"images": "kitty"}}"#),
+        environment: launched(&[("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "1")]),
+        ..keeping(&sample)
+    };
+    let counted = counted();
+    let mut panel = Panel::new(&terms, &counted);
+
+    let rows = drawn(&mut panel, 100, 40);
+    let row = row_of(&rows, "Images");
+    assert!(row.ends_with("kitty · not available"), "{rows:#?}");
+    assert!(!row.contains(" mode"), "{rows:#?}");
+}
+
+#[test]
+fn a_math_drawing_chosen_in_settings_lays_math_already_drawn_out_again_at_once() {
+    let sample = Sample::new("settings-math-at-once");
+    let terms = keeping(&sample);
+    let counted = counted();
+    let mut renderer = Renderer::new(Recording::new(80, 24));
+    // In colour, where the markdown reader reads what the model wrote rather
+    // than leaving every marker where it is.
+    renderer.wears(crucible_tui::Palette::resolve(
+        true,
+        crucible_tui::Theme::Dark,
+        None,
+        &|name| (name == "COLORTERM").then(|| "truecolor".to_owned()),
+    ));
+    renderer.drawers(crate::cli::draw::drawers());
+    renderer
+        .stream("So $\\alpha$ here.\n\n$$\\beta^2$$\n")
+        .expect("streamed");
+    renderer.settle().expect("settled");
+    let said = |renderer: &Renderer<Recording>| renderer.terminal().picture().said();
+    let shows = |renderer: &Renderer<Recording>, wanted: &str| {
+        said(renderer).iter().any(|row| row.contains(wanted))
+    };
+    assert!(shows(&renderer, "So α here."), "{:#?}", said(&renderer));
+    assert!(shows(&renderer, "β²"), "{:#?}", said(&renderer));
+    let mut panel = Panel::new(&terms, &counted);
+    let at = math_at(&panel);
+
+    panel.asked = Some((at, "written".to_owned()));
+    let left = settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(left.as_deref(), Some("Math set to written"));
+    renderer.settle().expect("settled");
+    assert!(shows(&renderer, "$$\\beta^2$$"), "{:#?}", said(&renderer));
+    // A span already said keeps what it was drawn as; the next is written.
+    renderer.stream("\nThen $\\gamma$.\n").expect("streamed");
+    renderer.settle().expect("settled");
+    assert!(
+        shows(&renderer, "Then $\\gamma$."),
+        "{:#?}",
+        said(&renderer)
+    );
+
+    // An image cannot be shown in a line of text, so `image` is text, as
+    // `text` is.
+    for word in ["text", "image"] {
+        panel.asked = Some((at, word.to_owned()));
+        let left = settle(&mut renderer, &terms, &mut panel);
+        assert_eq!(left, Some(format!("Math set to {word}")));
+        renderer.settle().expect("settled");
+        assert!(shows(&renderer, "β²"), "{word}: {:#?}", said(&renderer));
+        assert!(
+            !shows(&renderer, "$$\\beta^2$$"),
+            "{word}: {:#?}",
+            said(&renderer)
+        );
+    }
+}
+
+#[test]
+fn the_math_row_shows_each_answer_bare_since_each_is_drawn_at_once() {
+    let sample = Sample::new("settings-math-bare");
+    let terms = keeping(&sample);
+    let counted = counted();
+    let mut renderer = Renderer::new(Recording::new(80, 24));
+    let mut panel = Panel::new(&terms, &counted);
+    // An image falls back to text where none can be shown, which is no
+    // refusal: the row says nothing after it but what the check has said of
+    // math pictures.
+    let bare = |word: &str| {
+        format!(
+            "{word} {} math pictures not checked yet",
+            Glyphs::Unicode.dot()
+        )
+    };
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(row_of(&rows, "Math").ends_with(&bare("image")), "{rows:#?}");
+    let at = math_at(&panel);
+    for word in ["written", "text", "image"] {
+        panel.asked = Some((at, word.to_owned()));
+        settle(&mut renderer, &terms, &mut panel);
+        let rows = drawn(&mut panel, 100, 40);
+        let row = row_of(&rows, "Math");
+        assert!(row.ends_with(&bare(word)), "{word}: {rows:#?}");
+        assert_eq!(
+            row.matches(Glyphs::Unicode.dot()).count(),
+            1,
+            "{word}: {rows:#?}"
+        );
+        // A preview draws on a renderer of its own, from the style: the two
+        // say the same.
+        assert_eq!(terms.style().math(), renderer.math_mode(), "{word}");
+    }
+}
+
+#[test]
+fn a_diagram_drawing_chosen_in_settings_lays_diagrams_already_drawn_out_again_at_once() {
+    let sample = Sample::new("settings-diagrams-at-once");
+    let terms = keeping(&sample);
+    let counted = counted();
+    let mut renderer = Renderer::new(Recording::new(80, 24));
+    // In colour, where the markdown reader reads what the model wrote rather
+    // than leaving every marker where it is.
+    renderer.wears(crucible_tui::Palette::resolve(
+        true,
+        crucible_tui::Theme::Dark,
+        None,
+        &|name| (name == "COLORTERM").then(|| "truecolor".to_owned()),
+    ));
+    renderer.drawers(crate::cli::draw::drawers());
+    renderer
+        .stream("A graph:\n\n```mermaid\ngraph TD\nA --> B\n```\n")
+        .expect("streamed");
+    renderer.settle().expect("settled");
+    let said = |renderer: &Renderer<Recording>| renderer.terminal().picture().said();
+    let shows = |renderer: &Renderer<Recording>, wanted: &str| {
+        said(renderer).iter().any(|row| row.contains(wanted))
+    };
+    // Drawn, the frame names the kind and the line is no longer written.
+    assert!(
+        shows(&renderer, "mermaid · flowchart"),
+        "{:#?}",
+        said(&renderer)
+    );
+    assert!(!shows(&renderer, "A --> B"), "{:#?}", said(&renderer));
+    let mut panel = Panel::new(&terms, &counted);
+    let at = diagrams_at(&panel);
+
+    panel.asked = Some((at, "written".to_owned()));
+    let left = settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(left.as_deref(), Some("Diagrams set to written"));
+    renderer.settle().expect("settled");
+    assert!(shows(&renderer, "A --> B"), "{:#?}", said(&renderer));
+    assert!(
+        !shows(&renderer, "mermaid · flowchart"),
+        "{:#?}",
+        said(&renderer)
+    );
+
+    // An image cannot be shown yet, so `image` is text, as `text` is.
+    for word in ["text", "image"] {
+        panel.asked = Some((at, word.to_owned()));
+        let left = settle(&mut renderer, &terms, &mut panel);
+        assert_eq!(left, Some(format!("Diagrams set to {word}")));
+        renderer.settle().expect("settled");
+        assert!(
+            shows(&renderer, "mermaid · flowchart"),
+            "{word}: {:#?}",
+            said(&renderer)
+        );
+        assert!(
+            !shows(&renderer, "A --> B"),
+            "{word}: {:#?}",
+            said(&renderer)
+        );
+    }
+}
+
+#[test]
+fn the_diagrams_row_shows_each_answer_bare_since_each_is_drawn_at_once() {
+    let sample = Sample::new("settings-diagrams-bare");
+    let terms = keeping(&sample);
+    let counted = counted();
+    let mut renderer = Renderer::new(Recording::new(80, 24));
+    let mut panel = Panel::new(&terms, &counted);
+    // An image falls back to text where none can be shown, which is no
+    // refusal: the row says nothing after it.
+    let rows = drawn(&mut panel, 100, 40);
+    assert!(row_of(&rows, "Diagrams").ends_with("image"), "{rows:#?}");
+    let at = diagrams_at(&panel);
+    for word in ["written", "text", "image"] {
+        panel.asked = Some((at, word.to_owned()));
+        settle(&mut renderer, &terms, &mut panel);
+        let rows = drawn(&mut panel, 100, 40);
+        let row = row_of(&rows, "Diagrams");
+        assert!(row.ends_with(word), "{word}: {rows:#?}");
+        assert!(!row.contains(Glyphs::Unicode.dot()), "{word}: {rows:#?}");
+        // A preview draws on a renderer of its own, from the style: the two
+        // say the same.
+        assert_eq!(terms.style().diagrams(), renderer.diagrams_mode(), "{word}");
+    }
+}
+
+#[test]
+fn the_math_row_says_what_the_check_found_of_math_pictures_each_time_it_is_drawn() {
+    use crate::cli::math_engine::Said;
+    use crucible_app::math::Unavailable;
+    let sample = Sample::new("settings-math-pictures");
+    let terms = keeping(&sample);
+    let counted = counted();
+    // Opened once, and drawn again as the check moves on.
+    let mut panel = Panel::new(&terms, &counted);
+    let found = "pdfTeX 3.141592653-2.6-1.40.27 (TeX Live 2025/Debian); dvisvgm 3.6";
+    let mut told = vec![
+        (Said::NotAsked, "math pictures not checked yet".to_owned()),
+        (Said::Asking, "checking for math pictures".to_owned()),
+        (
+            Said::Available(found.into()),
+            format!("math pictures by {found}"),
+        ),
+    ];
+    for reason in [
+        Unavailable::NoBackend,
+        Unavailable::Refused(crucible_storage::sandbox::SandboxFeature::Filesystem),
+        Unavailable::SandboxRefused,
+        Unavailable::Unconfined,
+        Unavailable::ProgramMissing,
+        Unavailable::TimedOut,
+        Unavailable::NotReached,
+    ] {
+        told.push((
+            Said::Unavailable(reason),
+            format!("no math pictures: {reason}"),
+        ));
+    }
+    for (said, words) in told {
+        terms.math.now_says(said.clone());
+        // Wide enough that nothing is cut.
+        let rows = drawn(&mut panel, 200, 40);
+        let row = row_of(&rows, "Math");
+        assert!(
+            row.ends_with(&format!("image {} {words}", Glyphs::Unicode.dot())),
+            "{said:?}: {row:?}"
+        );
+        // No other row says it.
+        assert_eq!(
+            rows.iter().filter(|row| row.contains(&words)).count(),
+            1,
+            "{said:?}: {rows:#?}"
+        );
+    }
+}
+
+#[test]
+fn the_syntax_theme_row_says_which_one_the_table_in_force_draws_code_in() {
+    // Nothing named one, so the files state no default: the row shows the one
+    // in force, and that follows the ground the table is drawn for.
+    for theme in [crucible_tui::Theme::Dark, crucible_tui::Theme::Light] {
+        let terms = Terms {
+            style: std::cell::Cell::new(Style::plain().wearing(theme)),
+            ..plain()
+        };
+        let counted = counted();
+        let panel = Panel::new(&terms, &counted);
+        let line = panel
+            .lines
+            .iter()
+            .find(|line| line.row.id() == RowId::SyntaxTheme)
+            .expect("a syntax theme row");
+
+        assert_eq!(
+            line.value,
+            crucible_tui::syntax::theme_unless_said(theme, None),
+            "{theme:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_theme_moves_the_syntax_theme_row_with_it_and_its_old_default_can_be_taken() {
+    // Nothing named a syntax theme, so the row shows the one the table draws
+    // code in: changing the table changes it, and the one it showed before is
+    // then a change like any other.
+    let sample = Sample::new("settings-code-follows");
+    let terms = keeping(&sample);
+    terms.style.set(Style::resolve(
+        crate::cli::style::Output::default(),
+        true,
+        None,
+        None,
+        &|name| (name == "COLORTERM").then(|| "truecolor".to_owned()),
+    ));
+    let dark = crucible_tui::syntax::theme_unless_said(crucible_tui::Theme::Dark, None);
+    let light = crucible_tui::syntax::theme_unless_said(crucible_tui::Theme::Light, None);
+    let string = |style: Style| {
+        style
+            .palette()
+            .open(crucible_tui::Slot::Str)
+            .as_str()
+            .to_owned()
+    };
+    let dark_string = string(terms.style());
+    let counted = counted();
+    let mut renderer = Renderer::new(Recording::new(80, 24));
+    let mut panel = Panel::new(&terms, &counted);
+    let at = |panel: &Panel, id: RowId| {
+        panel
+            .lines
+            .iter()
+            .position(|line| line.row.id() == id)
+            .expect("the row is offered")
+    };
+    let code = at(&panel, RowId::SyntaxTheme);
+    assert_eq!(
+        panel.lines.get(code).map(|line| line.value.as_str()),
+        Some(dark)
+    );
+
+    panel.asked = Some((at(&panel, RowId::Theme), "light".to_owned()));
+    settle(&mut renderer, &terms, &mut panel);
+    assert_eq!(
+        panel.lines.get(code).map(|line| line.value.as_str()),
+        Some(light)
+    );
+    assert_ne!(string(terms.style()), dark_string);
+
+    // Picked from the row's own list, as a reader would.
+    panel.marked = panel
+        .shown()
+        .iter()
+        .position(|shown| *shown == code)
+        .expect("the row is shown");
+    key(&mut panel, Pressed::Key(Key::Enter));
+    let opened = panel.opened.as_mut().expect("the list opened");
+    opened.at = opened
+        .options
+        .iter()
+        .position(|named| named == dark)
+        .expect("the dark default is offered");
+    assert_eq!(key(&mut panel, Pressed::Key(Key::Enter)), Moved::Took);
+    settle(&mut renderer, &terms, &mut panel);
+
+    assert_eq!(terms.reading.borrow().as_deref(), Some(dark));
+    assert_eq!(string(terms.style()), dark_string);
 }

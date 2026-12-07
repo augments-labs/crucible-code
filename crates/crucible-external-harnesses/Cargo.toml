@@ -23,6 +23,7 @@ proof = ["dep:blake2", "dep:ring"]
 [[bin]]
 name = "crucible-fake-peer"
 path = "src/bin/fake-peer.rs"
+test = false
 required-features = ["proof"]
 
 # This crate starts somebody else's program and speaks to it, and names neither

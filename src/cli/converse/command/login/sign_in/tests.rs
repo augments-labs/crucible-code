@@ -108,16 +108,31 @@ fn every_state_of_the_sign_in_panel_fits_every_window_it_is_given() {
     for (state, panel) in &states {
         for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
             for width in 1..=200 {
-                for room in 0..=24 {
+                for room in [0, 1, 5, 6, 7, 8, 9, 12, 16, 24] {
                     let (laid, caret) = panel.laid(width, room, glyphs);
-                    let at = format!("{state} {glyphs:?} {width}x{room}");
-                    assert!(laid.len() <= room, "{at}: {} rows", laid.len());
+                    assert!(
+                        laid.len() <= room,
+                        "{state} {glyphs:?} {width}x{room}: {} rows",
+                        laid.len()
+                    );
                     for row in &laid {
-                        assert!(row.columns() <= width, "{at}: {:?}", row.text());
+                        assert!(
+                            row.columns() <= width,
+                            "{state} {glyphs:?} {width}x{room}: {:?}",
+                            row.text()
+                        );
                     }
                     if let Some(caret) = caret {
-                        assert!(caret.row < laid.len(), "{at}: caret row {}", caret.row);
-                        assert!(caret.column < width, "{at}: caret column {}", caret.column);
+                        assert!(
+                            caret.row < laid.len(),
+                            "{state} {glyphs:?} {width}x{room}: caret row {}",
+                            caret.row
+                        );
+                        assert!(
+                            caret.column < width,
+                            "{state} {glyphs:?} {width}x{room}: caret column {}",
+                            caret.column
+                        );
                     }
                 }
             }

@@ -8,11 +8,12 @@
 
 use std::collections::BTreeSet;
 
-use crucible_types::SessionId;
+use crucible_types::{QuestionId, SessionId};
 use serde_json::{Value, json};
 
 use crate::bounds::{
-    DEPTH, FRAME_BYTES, ITEMS, NAME_BYTES, PROMPT_BYTES, SAID_BYTES, TEXT_BYTES, VALUES,
+    DEPTH, FRAME_BYTES, IMAGE_BYTES, ITEMS, NAME_BYTES, PATH_BYTES, PROMPT_BYTES, SAID_BYTES,
+    TEXT_BYTES, VALUES,
 };
 use crate::*;
 
@@ -22,9 +23,11 @@ const MARKER: &str = "hunter2-marker";
 /// Every field name a frame may hold.
 ///
 /// An allow-list, so a field added to any value is a field somebody read here.
-const KEYS: [&str; 79] = [
+const KEYS: [&str; 82] = [
     "agent",
     "agents",
+    "batches",
+    "replies",
     "ambiguous",
     "billing",
     "execution",
@@ -88,6 +91,7 @@ const KEYS: [&str; 79] = [
     "says",
     "session",
     "several",
+    "shows",
     "snapshot",
     "standing",
     "state",
@@ -105,7 +109,16 @@ const KEYS: [&str; 79] = [
 ];
 
 /// Further field names, kept apart so neither list outgrows a screen.
-const MORE_KEYS: [&str; 62] = [
+const MORE_KEYS: [&str; 71] = [
+    "era",
+    "image",
+    "path",
+    "hash",
+    "png",
+    "width",
+    "height",
+    "stint",
+    "answer",
     "added",
     "done",
     "install",
@@ -221,6 +234,10 @@ const SESSIONS_KEYS: [&str; 7] = [
     "unreadable",
 ];
 
+/// The commands a field called `path` may cross in: one, asking for the image
+/// a turn named by the path the turn wrote.
+const SHOWN_BY_PATH: [&str; 1] = ["show_image"];
+
 /// What a field name may not say, whatever else it says.
 ///
 /// A field called any of these is a field holding authority: a secret, a place
@@ -239,6 +256,18 @@ const FORBIDDEN: [&str; 12] = [
     "workspace",
     "argument",
 ];
+
+/// An image the host showed, as it crosses: the contract carries the bytes
+/// and leaves reading them to whoever draws them.
+fn shown() -> Shown {
+    Shown {
+        png: PIXEL.to_vec(),
+        pixels: (1, 1),
+    }
+}
+
+/// The eight bytes every PNG opens with.
+const PIXEL: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 fn marked() -> Text {
     Text::cut(MARKER)
@@ -287,19 +316,49 @@ fn permissions() -> [Pending; 3] {
     ]
 }
 
+fn asked() -> Asked {
+    Asked {
+        heading: marked(),
+        asks: marked(),
+        several: true,
+        choices: vec![Choice {
+            name: marked(),
+            says: marked(),
+            recommended: true,
+            shows: vec![marked(), marked()],
+        }],
+    }
+}
+
 fn questions() -> Pending {
     Pending::Questions {
         id: PendingId::new(8),
-        questions: vec![Asked {
-            heading: marked(),
-            asks: marked(),
-            several: true,
-            choices: vec![Choice {
-                name: marked(),
-                says: marked(),
-                recommended: true,
-            }],
-        }],
+        questions: vec![asked()],
+    }
+}
+
+/// The era [`answer`] names, as it crosses.
+fn stint() -> Value {
+    json!({"kind": "stint", "stint": 2})
+}
+
+/// A session identity as it crosses.
+fn session_word() -> String {
+    SessionId::new().as_str().to_owned()
+}
+
+/// An answer to waiting questions: one reply chosen with a note, one declined.
+fn answer() -> Command {
+    Command::Answer {
+        era: Era::Stint(2),
+        id: QuestionId::numbered(3),
+        replies: vec![
+            Replied::Answered(Picked {
+                chosen: vec![Said::new(MARKER).unwrap()],
+                note: Said::new(MARKER).unwrap(),
+            }),
+            Replied::Declined,
+        ],
     }
 }
 
@@ -309,6 +368,7 @@ fn a_choice_marked_recommended_crosses_as_a_field_of_its_own_beside_its_unchange
         name: Text::cut(name),
         says: Text::cut(""),
         recommended,
+        shows: Vec::new(),
     };
     let pending = Pending::Questions {
         id: PendingId::new(8),
@@ -350,6 +410,51 @@ fn a_choice_marked_recommended_crosses_as_a_field_of_its_own_beside_its_unchange
     assert_eq!(Pending::read(odd).unwrap_err().code(), ErrorCode::Malformed);
 }
 
+#[test]
+fn the_rows_a_choice_shows_cross_in_order_and_a_choice_showing_none_carries_no_field() {
+    let pending = Pending::Questions {
+        id: PendingId::new(8),
+        questions: vec![Asked {
+            heading: Text::cut("h"),
+            asks: Text::cut("a"),
+            several: false,
+            choices: vec![
+                Choice {
+                    name: Text::cut("Table"),
+                    says: Text::cut(""),
+                    recommended: false,
+                    shows: vec![Text::cut("| a | b |"), Text::cut("| 1 | 2 |")],
+                },
+                Choice {
+                    name: Text::cut("List"),
+                    says: Text::cut(""),
+                    recommended: false,
+                    shows: Vec::new(),
+                },
+            ],
+        }],
+    };
+
+    let written = pending.written();
+    let first = "/questions/0/choices/0/shows";
+    assert_eq!(
+        written.pointer(&format!("{first}/1/text")),
+        Some(&json!("| 1 | 2 |"))
+    );
+    assert_eq!(written.pointer("/questions/0/choices/1/shows"), None);
+    assert_eq!(Pending::read(written.clone()).unwrap(), pending);
+
+    // Rows that are not a list of texts, and more rows than a list holds,
+    // refuse the frame.
+    let mut odd = written.clone();
+    *odd.pointer_mut(first).unwrap() = json!("| a | b |");
+    assert_eq!(Pending::read(odd).unwrap_err().code(), ErrorCode::Malformed);
+    let mut long = written;
+    *long.pointer_mut(first).unwrap() =
+        Value::Array(vec![crate::wire::written(&Text::cut("r")); ITEMS + 1]);
+    assert_eq!(Pending::read(long).unwrap_err().code(), ErrorCode::TooLarge);
+}
+
 fn warning() -> Pending {
     Pending::Warning {
         id: PendingId::new(9),
@@ -370,11 +475,13 @@ fn account() -> Pending {
                 name: marked(),
                 says: marked(),
                 recommended: true,
+                shows: Vec::new(),
             },
             Choice {
                 name: marked(),
                 says: marked(),
                 recommended: false,
+                shows: Vec::new(),
             },
         ],
     }
@@ -390,11 +497,13 @@ fn install() -> Pending {
                 name: marked(),
                 says: marked(),
                 recommended: true,
+                shows: Vec::new(),
             },
             Choice {
                 name: marked(),
                 says: marked(),
                 recommended: false,
+                shows: Vec::new(),
             },
         ],
     }
@@ -443,6 +552,7 @@ fn decisions() -> Vec<Decision> {
 fn commands() -> Vec<Command> {
     let mut commands = vec![
         Command::Prompt(Prompt::new(MARKER).unwrap()),
+        Command::Prompt(Prompt::application(MARKER).unwrap()),
         Command::Compact,
         Command::Cancel,
         Command::Clear,
@@ -525,6 +635,14 @@ fn commands() -> Vec<Command> {
             program: Text::cut("/usr/local/bin/example"),
         },
         Command::Exit,
+        answer(),
+        Command::ShowImage(ImageRef::Answer {
+            path: ImagePath::new(MARKER).unwrap(),
+        }),
+        Command::ShowImage(ImageRef::Tool {
+            path: ImagePath::new("/home/someone/work/docs/loop-dark.png").unwrap(),
+            hash: [0xa5; 32],
+        }),
     ];
     commands.extend(decisions().into_iter().map(Command::Decide));
     commands.extend(Rung::EVERY.into_iter().map(Command::SetEffort));
@@ -969,6 +1087,8 @@ fn outcomes() -> Vec<Outcome> {
             newest: name("0.43.3"),
         }),
         Outcome::Leaving,
+        Outcome::Answer(AnswerOutcome::Settled),
+        Outcome::Answer(AnswerOutcome::Invalid { reason: marked() }),
     ];
     outcomes.extend(contexts().into_iter().map(Outcome::Context));
     outcomes.extend(usages().into_iter().map(Outcome::Usage));
@@ -976,6 +1096,12 @@ fn outcomes() -> Vec<Outcome> {
     outcomes.extend(turn_outcomes().into_iter().map(Outcome::Turn));
     outcomes.extend(Mode::EVERY.into_iter().map(Outcome::Mode));
     outcomes.extend(Missing::EVERY.into_iter().map(Outcome::Unasked));
+    outcomes.push(Outcome::Image(Ok(shown())));
+    outcomes.extend(
+        ImageRefused::EVERY
+            .into_iter()
+            .map(|why| Outcome::Image(Err(why))),
+    );
     outcomes.extend(
         ErrorCode::EVERY
             .into_iter()
@@ -1063,6 +1189,17 @@ fn progress() -> Vec<Progress> {
             stop: Stop::Cancelled,
         },
         Progress::Failed(problem()),
+        Progress::Waiting {
+            era: Era::Stint(3),
+            batches: vec![Waiting {
+                id: QuestionId::numbered(3),
+                questions: vec![asked()],
+            }],
+        },
+        Progress::Waiting {
+            era: Era::Session(SessionId::new()),
+            batches: vec![],
+        },
     ]
 }
 
@@ -1272,52 +1409,65 @@ const fn turn_arm(one: &TurnOutcome) -> (usize, usize) {
     }
 }
 
+const fn era_arm(one: &Era) -> (usize, usize) {
+    match one {
+        Era::Session(_) => (0, 2),
+        Era::Stint(_) => (1, 2),
+    }
+}
+
 const fn command_arm(one: &Command) -> (usize, usize) {
     match one {
-        Command::Prompt(_) => (0, 42),
-        Command::Compact => (1, 42),
-        Command::Cancel => (2, 42),
-        Command::Decide(_) => (3, 42),
-        Command::Clear => (4, 42),
-        Command::Resume(_) => (5, 42),
+        Command::Prompt(prompt) => match prompt.author() {
+            Author::Person => (0, 46),
+            Author::Application => (42, 46),
+        },
+        Command::Compact => (1, 46),
+        Command::Cancel => (2, 46),
+        Command::Decide(_) => (3, 46),
+        Command::Clear => (4, 46),
+        Command::Resume(_) => (5, 46),
         Command::SelectModel {
             effort: Some(_), ..
-        } => (6, 42),
-        Command::SelectModel { effort: None, .. } => (7, 42),
-        Command::SetEffort(_) => (8, 42),
-        Command::SetMode(_) => (9, 42),
-        Command::CycleMode => (10, 42),
-        Command::Login { .. } => (11, 42),
-        Command::Logout { .. } => (12, 42),
-        Command::InspectCache => (13, 42),
-        Command::CleanCache => (14, 42),
-        Command::Sandbox { enabled: true } => (15, 42),
-        Command::Sandbox { enabled: false } => (16, 42),
-        Command::Theme(Theme::Drawing(_)) => (17, 42),
-        Command::Theme(Theme::Syntax(_)) => (18, 42),
-        Command::Help => (19, 42),
-        Command::ReleaseNotes { version: None } => (20, 42),
-        Command::ReleaseNotes { version: Some(_) } => (21, 42),
-        Command::Exit => (22, 42),
-        Command::SetSpeed(_) => (23, 42),
-        Command::Context => (24, 42),
-        Command::Usage => (25, 42),
-        Command::Setting { .. } => (26, 42),
-        Command::AskLimits => (27, 42),
-        Command::Disconnect { .. } => (28, 42),
-        Command::RemoveIntegration { .. } => (29, 42),
-        Command::SignOut { .. } => (30, 42),
-        Command::Connect { instance: Some(_) } => (31, 42),
-        Command::Connect { instance: None } => (32, 42),
-        Command::AgentCatalog => (33, 42),
-        Command::InstallAgent { .. } => (34, 42),
-        Command::UpdateAgent { .. } => (35, 42),
-        Command::RollbackAgent { .. } => (36, 42),
-        Command::RemoveAgent { .. } => (37, 42),
-        Command::VerifyAgent { .. } => (38, 42),
-        Command::SignInAgent { .. } => (39, 42),
-        Command::AddAgent { .. } => (40, 42),
-        Command::TryOwnAgent { .. } => (41, 42),
+        } => (6, 46),
+        Command::SelectModel { effort: None, .. } => (7, 46),
+        Command::SetEffort(_) => (8, 46),
+        Command::SetMode(_) => (9, 46),
+        Command::CycleMode => (10, 46),
+        Command::Login { .. } => (11, 46),
+        Command::Logout { .. } => (12, 46),
+        Command::InspectCache => (13, 46),
+        Command::CleanCache => (14, 46),
+        Command::Sandbox { enabled: true } => (15, 46),
+        Command::Sandbox { enabled: false } => (16, 46),
+        Command::Theme(Theme::Drawing(_)) => (17, 46),
+        Command::Theme(Theme::Syntax(_)) => (18, 46),
+        Command::Help => (19, 46),
+        Command::ReleaseNotes { version: None } => (20, 46),
+        Command::ReleaseNotes { version: Some(_) } => (21, 46),
+        Command::Exit => (22, 46),
+        Command::SetSpeed(_) => (23, 46),
+        Command::Context => (24, 46),
+        Command::Usage => (25, 46),
+        Command::Setting { .. } => (26, 46),
+        Command::AskLimits => (27, 46),
+        Command::Disconnect { .. } => (28, 46),
+        Command::RemoveIntegration { .. } => (29, 46),
+        Command::SignOut { .. } => (30, 46),
+        Command::Connect { instance: Some(_) } => (31, 46),
+        Command::Connect { instance: None } => (32, 46),
+        Command::AgentCatalog => (33, 46),
+        Command::InstallAgent { .. } => (34, 46),
+        Command::UpdateAgent { .. } => (35, 46),
+        Command::RollbackAgent { .. } => (36, 46),
+        Command::RemoveAgent { .. } => (37, 46),
+        Command::VerifyAgent { .. } => (38, 46),
+        Command::SignInAgent { .. } => (39, 46),
+        Command::AddAgent { .. } => (40, 46),
+        Command::Answer { .. } => (41, 46),
+        Command::ShowImage(ImageRef::Answer { .. }) => (43, 46),
+        Command::ShowImage(ImageRef::Tool { .. }) => (44, 46),
+        Command::TryOwnAgent { .. } => (45, 46),
     }
 }
 
@@ -1489,6 +1639,18 @@ const fn inner_arm(one: &Outcome) -> (usize, usize) {
             NotesOutcome::One(_) => (1, 4),
             NotesOutcome::Unknown { .. } => (2, 4),
             NotesOutcome::NotAVersion { .. } => (3, 4),
+        },
+        Outcome::Answer(answer) => match answer {
+            AnswerOutcome::Settled => (0, 2),
+            AnswerOutcome::Invalid { .. } => (1, 2),
+        },
+        Outcome::Image(image) => match image {
+            Ok(_) => (0, 6),
+            Err(ImageRefused::NotShown) => (1, 6),
+            Err(ImageRefused::TooLarge) => (2, 6),
+            Err(ImageRefused::NotAnImage) => (3, 6),
+            Err(ImageRefused::NotInTime) => (4, 6),
+            Err(ImageRefused::Changed) => (5, 6),
         },
     }
 }
@@ -1712,6 +1874,12 @@ fn every_arm_that_crosses_has_a_specimen() {
         let (arm, of) = decision_arm(&decision);
         seen.insert(("decision".to_owned(), arm, of));
     }
+    for progress in progress() {
+        if let Progress::Waiting { era, .. } = &progress {
+            let (arm, of) = era_arm(era);
+            seen.insert(("era".to_owned(), arm, of));
+        }
+    }
     inspection_arms(&mut seen);
     doctor_arms(&mut seen);
     sessions_arms(&mut seen);
@@ -1739,9 +1907,31 @@ fn no_value_that_crosses_names_a_field_for_a_secret_a_path_or_a_handle() {
         .collect();
     for word in &allowed {
         for stem in FORBIDDEN {
+            // The one exception, which the crate's documentation records: an
+            // image a turn named is asked for by the path the turn wrote.
+            if *word == "path" {
+                continue;
+            }
             assert!(!word.contains(stem), "the allowed field {word} says {stem}");
         }
     }
+    let mut by_path = BTreeSet::new();
+    for specimen in specimens() {
+        let value: Value = serde_json::from_slice(&specimen.frame).unwrap();
+        let mut keys = BTreeSet::new();
+        walk(&value, &mut keys, &mut Vec::new());
+        if keys.contains("path") {
+            by_path.insert(specimen.what.clone());
+        }
+    }
+    assert_eq!(
+        by_path,
+        SHOWN_BY_PATH
+            .iter()
+            .map(|kind| format!("request {kind}"))
+            .collect::<BTreeSet<_>>(),
+        "a path crosses only in the command that asks for an image by it"
+    );
 
     let mut used = BTreeSet::new();
     for specimen in specimens() {
@@ -1882,7 +2072,7 @@ fn refused(bytes: &[u8]) -> (Option<u64>, ErrorCode) {
 
 #[test]
 fn a_version_this_build_does_not_speak_is_refused_by_name() {
-    for version in [0, 1, 2, 3, 4, 5, 7, 65_535, 65_536, u64::MAX] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 9, 65_535, 65_536, u64::MAX] {
         let frame = with(asking(&json!({"kind": "help"})), "version", json!(version));
         assert_eq!(
             refused(&framed(&frame)),
@@ -1943,9 +2133,9 @@ fn a_frame_that_is_not_one_whole_request_is_malformed() {
         (b"not json".to_vec(), None),
         (b"[1, 2]".to_vec(), None),
         (b"{\"version\": 2".to_vec(), None),
-        (framed(&json!({"version": 6})), None),
+        (framed(&json!({"version": 8})), None),
         (
-            framed(&json!({"version": 6, "capabilities": [], "correlation": -1, "command": {}})),
+            framed(&json!({"version": 8, "capabilities": [], "correlation": -1, "command": {}})),
             None,
         ),
         (
@@ -1968,7 +2158,7 @@ fn a_frame_that_is_not_one_whole_request_is_malformed() {
             Some(41),
         ),
         (
-            framed(&json!({"version": 6, "capabilities": [], "correlation": 41,
+            framed(&json!({"version": 8, "capabilities": [], "correlation": 41,
                 "command": {"kind": "help"}, "also": true})),
             Some(41),
         ),
@@ -2164,6 +2354,7 @@ fn the_fullest_value_that_crosses_is_within_the_value_ceiling() {
         name: Text::cut("n"),
         says: Text::cut("s"),
         recommended,
+        shows: Vec::new(),
     };
     let asked = || Asked {
         heading: Text::cut("h"),
@@ -2200,6 +2391,21 @@ fn the_fullest_value_that_crosses_is_within_the_value_ceiling() {
     // Derived, not guessed: nothing the ceiling allows for is unused by half.
     assert!(needs * 2 > VALUES, "{needs}");
     assert_eq!(Snapshot::decode(&frame).unwrap(), fullest);
+
+    // Rows a choice shows are bounded by the list that holds them and not by
+    // this ceiling, so a value whose choices show full lists of them is
+    // refused whole rather than sent. One question's worth is already over.
+    let mut showing = fullest;
+    if let Some(Pending::Questions { questions, .. }) = &mut showing.pending {
+        for choice in questions
+            .iter_mut()
+            .take(1)
+            .flat_map(|asked| &mut asked.choices)
+        {
+            choice.shows = vec![Text::cut("r"); ITEMS];
+        }
+    }
+    assert_eq!(showing.encode().unwrap_err().code(), ErrorCode::TooLarge);
 
     for specimen in specimens() {
         let value: Value = serde_json::from_slice(&specimen.frame).unwrap();
@@ -2265,10 +2471,10 @@ fn a_field_nobody_asked_for_refuses_the_frame_wherever_it_is_nested() {
 #[test]
 fn a_key_said_twice_is_refused_rather_than_one_of_them_believed() {
     let twice = [
-        r#"{"version":6,"capabilities":[],"correlation":41,"correlation":42,"command":{"kind":"help"}}"#,
-        r#"{"version":6,"capabilities":[],"correlation":41,"command":{"kind":"interrupt","kind":"help"}}"#,
-        r#"{"version":6,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"id":8,"ruling":"allow","lasting":"once"}}}"#,
-        r#"{"version":6,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"ruling":"deny","ruling":"allow","lasting":"once"}}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"correlation":42,"command":{"kind":"help"}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"interrupt","kind":"help"}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"id":8,"ruling":"allow","lasting":"once"}}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"ruling":"deny","ruling":"allow","lasting":"once"}}}"#,
     ];
     for frame in twice {
         assert_eq!(
@@ -2278,7 +2484,7 @@ fn a_key_said_twice_is_refused_rather_than_one_of_them_believed() {
         );
     }
 
-    let once = r#"{"version":6,"capabilities":[],"correlation":41,"command":{"kind":"help"}}"#;
+    let once = r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"help"}}"#;
     assert!(Request::decode(once.as_bytes()).is_ok());
 }
 
@@ -2349,6 +2555,79 @@ fn a_field_over_its_own_ceiling_is_refused_inside_a_frame_that_fits() {
         ErrorCode::TooLarge
     );
     assert!(Prompt::new(&"p".repeat(PROMPT_BYTES)).is_ok());
+}
+
+#[test]
+fn a_prompt_says_who_wrote_it_and_says_the_person_by_saying_nothing() {
+    let author = |command: Value| {
+        Request::decode(&framed(&asking(&command)))
+            .map(|request| match request.command() {
+                Command::Prompt(prompt) => Some(prompt.author()),
+                _ => None,
+            })
+            .map_err(|refused| refused.refusal.code())
+    };
+
+    assert_eq!(
+        author(json!({"kind": "prompt", "text": "go"})),
+        Ok(Some(Author::Person))
+    );
+    assert_eq!(
+        author(json!({"kind": "prompt", "text": "go", "by": "application"})),
+        Ok(Some(Author::Application))
+    );
+
+    // The person has one spelling, and it is the field left out: a second
+    // would be a second way to say the same thing.
+    for by in [
+        json!("person"),
+        json!("Application"),
+        json!(""),
+        json!(1),
+        json!(true),
+    ] {
+        assert_eq!(
+            author(json!({"kind": "prompt", "text": "go", "by": by})),
+            Err(ErrorCode::Malformed),
+            "{by}"
+        );
+    }
+
+    // What this crate writes it reads back, author and all, and the person's
+    // prompt is written without the field.
+    for prompt in [
+        Prompt::new("go").unwrap(),
+        Prompt::application("go").unwrap(),
+    ] {
+        let request = Request::new(
+            Capabilities::every(),
+            Correlation::new(1),
+            Command::Prompt(prompt.clone()),
+        );
+        let frame = request.encode().unwrap();
+        let written: Value = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(
+            written.pointer("/command/by").is_some(),
+            prompt.author() == Author::Application,
+            "{written}"
+        );
+        assert_eq!(
+            Request::decode(&frame).unwrap().command(),
+            &Command::Prompt(prompt)
+        );
+    }
+
+    // An application's prompt is bounded as the person's is.
+    assert_eq!(
+        Prompt::application(&"p".repeat(PROMPT_BYTES + 1))
+            .unwrap_err()
+            .code(),
+        ErrorCode::TooLarge
+    );
+    assert_eq!(
+        Prompt::application("").unwrap_err().code(),
+        ErrorCode::InvalidArgument
+    );
 }
 
 #[test]
@@ -2441,7 +2720,7 @@ fn progress_and_a_snapshot_say_their_version_and_another_is_refused_by_name() {
             "{frame}"
         );
 
-        for version in [0, 1, 2, 3, 4, 5, 7, 65_536, u64::MAX] {
+        for version in [0, 1, 2, 3, 4, 5, 6, 7, 9, 65_536, u64::MAX] {
             let other = with(frame.clone(), "version", json!(version));
             assert_eq!(
                 read(&framed(&other)).unwrap_err().code(),
@@ -2645,7 +2924,7 @@ fn the_version_moves_with_what_a_frame_is_made_of() {
     // alone moves that number and this digest, and leaves the revision.
     assert_eq!(
         (Version::CURRENT.number(), digest),
-        (6, 2_699_361_939_317_174_296),
+        (8, 8_294_269_444_414_612_971),
         "what a frame is made of moved. Once a release speaks this contract, \
          move Version::CURRENT with it; then write the pair here.\n{made_of}"
     );
@@ -3033,7 +3312,7 @@ fn limit_asking_crosses_as_a_command_of_its_own() {
 fn install_commands() -> Vec<Command> {
     commands()
         .into_iter()
-        .filter(|command| command.needs().is_some())
+        .filter(|command| command.needs() == Some(Capability::Install))
         .collect()
 }
 
@@ -3315,7 +3594,7 @@ fn the_install_commands_name_the_capability_a_client_has_to_have_claimed_and_no_
         assert_eq!(command.needs(), Some(Capability::Install), "{command:?}");
     }
     for command in commands() {
-        if !installs.contains(&command) {
+        if !installs.contains(&command) && command != answer() {
             assert_eq!(command.needs(), None, "{command:?}");
         }
     }
@@ -3472,7 +3751,7 @@ fn an_install_report_says_how_much_is_done_of_how_much_and_never_more() {
 fn an_install_report_is_held_to_the_frame_rules_every_other_report_is() {
     let frame = installs().remove(0).written();
 
-    for version in [0, 1, 2, 3, 4, 5, 7, 65_536, u64::MAX] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 9, 65_536, u64::MAX] {
         let other = with(frame.clone(), "version", json!(version));
         assert_eq!(
             InstallProgress::decode(&framed(&other)).unwrap_err().code(),
@@ -3548,5 +3827,451 @@ fn an_install_report_cannot_be_read_as_anything_else_nor_anything_else_as_it() {
     }
     for snapshot in snapshots() {
         assert!(InstallProgress::decode(&snapshot.encode().unwrap()).is_err());
+    }
+}
+
+#[test]
+fn an_answer_names_its_batch_as_the_model_does_and_carries_one_reply_a_question() {
+    let frame = asking(
+        &json!({"kind": "answer", "era": stint(), "id": "q3", "replies": [
+            {"kind": "answered", "chosen": [MARKER], "note": MARKER},
+            {"kind": "declined"},
+        ]}),
+    );
+    let request = Request::decode(&framed(&frame)).unwrap();
+    assert_eq!(request.command(), &answer());
+    assert_eq!(
+        Request::decode(&request.encode().unwrap()).unwrap(),
+        request
+    );
+    let written: Value = serde_json::from_slice(&request.encode().unwrap()).unwrap();
+    assert_eq!(written.pointer("/command/era"), Some(&stint()));
+
+    // The era names a session by its identity, and crosses back as it came.
+    let session = SessionId::new();
+    let frame = asking(
+        &json!({"kind": "answer", "era": {"kind": "session", "session": session.as_str()}, "id": "q3", "replies": []}),
+    );
+    let request = Request::decode(&framed(&frame)).unwrap();
+    assert_eq!(
+        request.command(),
+        &Command::Answer {
+            era: Era::Session(session),
+            id: QuestionId::numbered(3),
+            replies: vec![],
+        }
+    );
+    assert_eq!(
+        Request::decode(&request.encode().unwrap()).unwrap(),
+        request
+    );
+
+    // An answer that does not say which session it belongs to could settle a
+    // batch of another, so it is refused; so is an era of no known kind or
+    // shape.
+    for era in [
+        None,
+        Some(json!({"kind": "turn", "turn": 2})),
+        Some(json!({"kind": "stint", "stint": "2"})),
+        Some(json!({"kind": "stint"})),
+        Some(json!({"kind": "stint", "stint": 2, "session": session_word()})),
+        Some(json!(2)),
+    ] {
+        let mut body = json!({"kind": "answer", "id": "q3", "replies": []});
+        if let Some(era) = &era {
+            body = with(body, "era", era.clone());
+        }
+        assert_eq!(
+            refused(&framed(&asking(&body))),
+            (Some(41), ErrorCode::Malformed),
+            "{era:?}"
+        );
+    }
+    let frame = asking(
+        &json!({"kind": "answer", "era": {"kind": "session", "session": "../../etc/passwd"}, "id": "q3", "replies": []}),
+    );
+    assert_eq!(
+        refused(&framed(&frame)),
+        (Some(41), ErrorCode::InvalidArgument)
+    );
+
+    // The batch is named only as the model was told it, so a client cannot
+    // name one the registry never handed out by spelling a number another way.
+    for id in [
+        json!("q03"),
+        json!("3"),
+        json!("Q3"),
+        json!("q-3"),
+        json!(3),
+        json!(""),
+    ] {
+        let frame = asking(&json!({"kind": "answer", "era": stint(), "id": id, "replies": []}));
+        assert_eq!(
+            refused(&framed(&frame)),
+            (Some(41), ErrorCode::Malformed),
+            "{id}"
+        );
+    }
+
+    // A reply is chosen or declined, and nothing in between.
+    let frame = asking(
+        &json!({"kind": "answer", "era": stint(), "id": "q3", "replies": [{"kind": "maybe"}]}),
+    );
+    assert_eq!(
+        refused(&framed(&frame)),
+        (Some(41), ErrorCode::InvalidArgument)
+    );
+    let frame = asking(
+        &json!({"kind": "answer", "era": stint(), "id": "q3", "replies": [
+            {"kind": "declined", "note": "why"},
+        ]}),
+    );
+    assert_eq!(refused(&framed(&frame)), (Some(41), ErrorCode::Malformed));
+    let frame = asking(
+        &json!({"kind": "answer", "era": stint(), "id": "q3", "replies": [
+            {"kind": "answered", "chosen": []},
+        ]}),
+    );
+    assert_eq!(refused(&framed(&frame)), (Some(41), ErrorCode::Malformed));
+
+    // The sizes are the contract's, judged before the application sees any
+    // of it: more replies than a list carries, refused while the frame is read
+    // and so before its correlation is, and a note over its ceiling.
+    let many = vec![json!({"kind": "declined"}); ITEMS + 1];
+    let frame = asking(&json!({"kind": "answer", "era": stint(), "id": "q3", "replies": many}));
+    assert_eq!(refused(&framed(&frame)), (None, ErrorCode::TooLarge));
+    let long = "n".repeat(SAID_BYTES + 1);
+    let frame = asking(
+        &json!({"kind": "answer", "era": stint(), "id": "q3", "replies": [
+            {"kind": "answered", "chosen": [], "note": long},
+        ]}),
+    );
+    assert_eq!(refused(&framed(&frame)), (Some(41), ErrorCode::TooLarge));
+}
+
+#[test]
+fn answering_waiting_questions_needs_the_capability_that_is_told_what_waits() {
+    assert_eq!(answer().needs(), Some(Capability::Questions));
+    assert_eq!(answer().kind(), "answer");
+    assert!(Command::KINDS.contains(&"answer"));
+
+    // Claimed or not, the command is read the same way: whether it is served
+    // is the application's to decide, by what the request claimed.
+    let claimed = with(
+        asking(&json!({"kind": "answer", "era": stint(), "id": "q0", "replies": []})),
+        "capabilities",
+        json!(["questions"]),
+    );
+    let request = Request::decode(&framed(&claimed)).unwrap();
+    assert!(request.capabilities().has(Capability::Questions));
+    assert!(!request.capabilities().has(Capability::Progress));
+}
+
+#[test]
+fn the_waiting_report_carries_the_whole_set_each_time_and_says_when_none_waits() {
+    let session = SessionId::new();
+    let waiting = Progress::Waiting {
+        era: Era::Session(session.clone()),
+        batches: vec![
+            Waiting {
+                id: QuestionId::numbered(1),
+                questions: vec![asked()],
+            },
+            Waiting {
+                id: QuestionId::numbered(4),
+                questions: vec![asked(), asked()],
+            },
+        ],
+    };
+    let frame = waiting.encode().unwrap();
+    assert_eq!(Progress::decode(&frame).unwrap(), waiting);
+    let value: Value = serde_json::from_slice(&frame).unwrap();
+    assert_eq!(value.pointer("/progress"), Some(&json!("waiting")));
+    assert_eq!(
+        value.pointer("/era"),
+        Some(&json!({"kind": "session", "session": session.as_str()}))
+    );
+    assert_eq!(value.pointer("/batches/0/id"), Some(&json!("q1")));
+    assert_eq!(value.pointer("/batches/1/id"), Some(&json!("q4")));
+    // Each question in the shape a question a turn stops on crosses in.
+    assert_eq!(
+        value.pointer("/batches/0/questions/0"),
+        questions().written().pointer("/questions/0")
+    );
+
+    let none = Progress::Waiting {
+        era: Era::Stint(7),
+        batches: vec![],
+    };
+    let value: Value = serde_json::from_slice(&none.encode().unwrap()).unwrap();
+    assert_eq!(value.pointer("/batches"), Some(&json!([])));
+    assert_eq!(
+        value.pointer("/era"),
+        Some(&json!({"kind": "stint", "stint": 7}))
+    );
+    assert_eq!(Progress::decode(&none.encode().unwrap()).unwrap(), none);
+
+    // A report that does not say which session the set is of is refused: a
+    // client could not tell its batches from another session's.
+    let mut eraless: Value = serde_json::from_slice(&frame).unwrap();
+    eraless.as_object_mut().unwrap().remove("era");
+    assert_eq!(
+        Progress::decode(&framed(&eraless)).unwrap_err().code(),
+        ErrorCode::Malformed
+    );
+
+    // A batch is named as the model names it, or the report is refused.
+    let mut misnamed: Value = serde_json::from_slice(&frame).unwrap();
+    *misnamed.pointer_mut("/batches/0/id").unwrap() = json!(1);
+    assert_eq!(
+        Progress::decode(&framed(&misnamed)).unwrap_err().code(),
+        ErrorCode::Malformed
+    );
+}
+
+#[test]
+fn an_answer_is_refused_with_a_code_for_a_batch_not_waiting_and_one_for_replies_that_do_not_fit() {
+    assert_eq!(ErrorCode::StaleQuestions.as_str(), "stale_questions");
+    assert_eq!(ErrorCode::InvalidAnswer.as_str(), "invalid_answer");
+    for code in [ErrorCode::StaleQuestions, ErrorCode::InvalidAnswer] {
+        assert!(ErrorCode::EVERY.contains(&code));
+        assert_eq!(ErrorCode::named(code.as_str()), Some(code));
+    }
+
+    // Settled, or not fitting with what did not fit: the second carries the
+    // reason, the first nothing, and both cross as the answer kind.
+    for answer in [
+        AnswerOutcome::Settled,
+        AnswerOutcome::Invalid {
+            reason: Text::cut("question 2 takes one answer"),
+        },
+    ] {
+        let response = Response {
+            correlation: Some(Correlation::new(41)),
+            outcome: Outcome::Answer(answer),
+        };
+        let frame = response.encode().unwrap();
+        assert_eq!(Response::decode(&frame).unwrap(), response);
+        let value: Value = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(value.pointer("/outcome/kind"), Some(&json!("answer")));
+    }
+    let invalid = Response {
+        correlation: None,
+        outcome: Outcome::Answer(AnswerOutcome::Invalid {
+            reason: Text::cut("question 2 takes one answer"),
+        }),
+    };
+    let value: Value = serde_json::from_slice(&invalid.encode().unwrap()).unwrap();
+    assert_eq!(
+        value.pointer("/outcome/answer"),
+        Some(
+            &json!({"kind": "invalid", "problem": {"code": "invalid_answer",
+            "message": {"text": "question 2 takes one answer", "truncated": false}}})
+        )
+    );
+}
+
+#[test]
+fn an_invalid_answer_carries_only_its_own_code() {
+    // Any other code under the invalid kind is a frame no host writes.
+    for code in ErrorCode::EVERY
+        .into_iter()
+        .filter(|code| *code != ErrorCode::InvalidAnswer)
+    {
+        let frame = serde_json::to_vec(&json!({
+            "version": Version::CURRENT.number(),
+            "outcome": {"kind": "answer", "answer": {"kind": "invalid", "problem": {
+                "code": code.as_str(),
+                "message": {"text": "question 2 takes one answer", "truncated": false}}}}
+        }))
+        .unwrap();
+        assert_eq!(
+            Response::decode(&frame),
+            Err(ErrorCode::Malformed.into()),
+            "{code:?}"
+        );
+    }
+}
+
+/// A request asking for `image`, as a frame.
+fn showing(image: &Value) -> Vec<u8> {
+    framed(&asking(&json!({"kind": "show_image", "image": image})))
+}
+
+#[test]
+fn an_image_is_asked_for_by_the_path_the_turn_wrote_and_a_tool_image_by_its_kept_hash() {
+    let tool = Command::ShowImage(ImageRef::Tool {
+        path: ImagePath::new("docs/loop-dark.png").unwrap(),
+        hash: [0xa5; 32],
+    });
+    let frame = Request::new(Capabilities::none(), Correlation::new(41), tool.clone())
+        .encode()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&frame).unwrap();
+    assert_eq!(
+        value.pointer("/command"),
+        Some(&json!({"kind": "show_image", "image": {"kind": "tool",
+            "path": "docs/loop-dark.png", "hash": "a5".repeat(32)}}))
+    );
+    assert_eq!(*Request::decode(&frame).unwrap().command(), tool);
+    assert_eq!(tool.needs(), None);
+    assert_eq!(
+        Request::decode(&showing(&json!({"kind": "answer", "path": "out/plot.png"})))
+            .unwrap()
+            .command(),
+        &Command::ShowImage(ImageRef::Answer {
+            path: ImagePath::new("out/plot.png").unwrap(),
+        })
+    );
+
+    // The hash is the 32 bytes as 64 lowercase hex characters, and nothing
+    // else spelling them is believed.
+    for hash in [
+        "A5".repeat(32),
+        "a5".repeat(31),
+        format!("{}a", "a5".repeat(31)),
+        "a5".repeat(33),
+        format!("{}zz", "a5".repeat(31)),
+        format!("{}+5", "a5".repeat(31)),
+        String::new(),
+    ] {
+        let image = json!({"kind": "tool", "path": "a.png", "hash": hash});
+        assert_eq!(
+            refused(&showing(&image)),
+            (Some(41), ErrorCode::Malformed),
+            "{hash}"
+        );
+    }
+    for image in [
+        json!({"kind": "tool", "path": "a.png", "hash": 7}),
+        json!({"kind": "tool", "path": "a.png"}),
+        json!({"kind": "answer", "path": "a.png", "hash": "a5".repeat(32)}),
+        json!({"kind": "answer"}),
+        json!({"kind": "file", "path": "a.png"}),
+        json!("a.png"),
+    ] {
+        assert_eq!(
+            refused(&showing(&image)),
+            (Some(41), ErrorCode::Malformed),
+            "{image}"
+        );
+    }
+}
+
+#[test]
+fn an_image_path_is_whole_text_of_its_own_ceiling_or_refused() {
+    let longest = "a".repeat(PATH_BYTES);
+    assert_eq!(ImagePath::new(&longest).unwrap().as_str(), longest);
+    assert_eq!(
+        ImagePath::new(&format!("{longest}a")).unwrap_err().code(),
+        ErrorCode::TooLarge
+    );
+    for spelled in ["", "out/\u{1b}[2Jplot.png", "a\nb.png", "a\u{9b}b.png"] {
+        assert_eq!(
+            ImagePath::new(spelled).unwrap_err().code(),
+            ErrorCode::InvalidArgument,
+            "{spelled:?}"
+        );
+    }
+    assert_eq!(
+        refused(&showing(
+            &json!({"kind": "answer", "path": format!("{longest}a")})
+        )),
+        (Some(41), ErrorCode::TooLarge)
+    );
+    assert_eq!(
+        refused(&showing(&json!({"kind": "answer", "path": "a\u{7}.png"}))),
+        (Some(41), ErrorCode::InvalidArgument)
+    );
+    // What a model wrote is no line of a log.
+    let path = ImagePath::new(MARKER).unwrap();
+    assert!(!format!("{path:?}").contains(MARKER));
+}
+
+/// The response showing an image `png` bytes long.
+fn showed(png: usize) -> Response {
+    Response {
+        correlation: Some(Correlation::new(41)),
+        outcome: Outcome::Image(Ok(Shown {
+            png: vec![0xff; png],
+            pixels: (640, 480),
+        })),
+    }
+}
+
+#[test]
+fn the_largest_image_crosses_in_one_frame_and_a_byte_more_is_refused() {
+    let largest = showed(IMAGE_BYTES);
+    let frame = largest.encode().unwrap();
+    assert!(frame.len() < FRAME_BYTES, "{}", frame.len());
+    assert_eq!(Response::decode(&frame).unwrap(), largest);
+
+    assert_eq!(
+        showed(IMAGE_BYTES + 1).encode().unwrap_err().code(),
+        ErrorCode::TooLarge
+    );
+
+    // Written by somebody else, it is refused by the length of its encoding,
+    // before a byte of it is decoded.
+    let mut over: Value = serde_json::from_slice(&frame).unwrap();
+    *over.pointer_mut("/outcome/image/png").unwrap() =
+        json!("A".repeat(IMAGE_BYTES.div_ceil(3) * 4 + 4));
+    assert_eq!(
+        Response::decode(&framed(&over)).unwrap_err().code(),
+        ErrorCode::TooLarge
+    );
+
+    let mut garbled: Value = serde_json::from_slice(&frame).unwrap();
+    *garbled.pointer_mut("/outcome/image/png").unwrap() = json!("not base64!");
+    assert_eq!(
+        Response::decode(&framed(&garbled)).unwrap_err().code(),
+        ErrorCode::Malformed
+    );
+    for (field, value) in [
+        ("width", json!(0)),
+        ("height", json!(0)),
+        ("width", json!(u64::from(u32::MAX) + 1)),
+        ("height", json!(-1)),
+    ] {
+        let mut sized = serde_json::from_slice::<Value>(&showed(8).encode().unwrap()).unwrap();
+        *sized
+            .pointer_mut(&format!("/outcome/image/{field}"))
+            .unwrap() = value;
+        assert_eq!(
+            Response::decode(&framed(&sized)).unwrap_err().code(),
+            ErrorCode::Malformed,
+            "{field}"
+        );
+    }
+    // The bytes are not printed where the response is.
+    assert!(format!("{:?}", showed(8)).len() < 200);
+}
+
+#[test]
+fn an_image_refused_says_why_by_a_word_of_its_own_and_nothing_else() {
+    let words: Vec<&str> = ImageRefused::EVERY.iter().map(|why| why.as_str()).collect();
+    assert_eq!(
+        words,
+        [
+            "not_shown",
+            "too_large",
+            "not_an_image",
+            "not_in_time",
+            "changed"
+        ]
+    );
+    for why in ImageRefused::EVERY {
+        let response = Response {
+            correlation: Some(Correlation::new(41)),
+            outcome: Outcome::Image(Err(why)),
+        };
+        let frame = response.encode().unwrap();
+        assert_eq!(Response::decode(&frame).unwrap(), response);
+        let value: Value = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(
+            value,
+            json!({"version": Version::CURRENT.number(), "correlation": 41,
+                "outcome": {"kind": "image", "image": {"kind": why.as_str()}}})
+        );
     }
 }

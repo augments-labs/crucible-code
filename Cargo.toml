@@ -6,7 +6,7 @@ default-members = [".", "crates/crucible-sandbox-broker"]
 resolver = "3"
 
 [workspace.package]
-version = "0.50.0"
+version = "0.52.0"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT"
@@ -32,10 +32,42 @@ publish = false
 # path, so its backend is named outright instead of leaving Linux support to
 # whichever display server happens to be in use.
 arboard = { version = "=3.7.0", features = ["wayland-data-control"] }
-# Encodes the clipboard's RGBA pixels as the PNG every provider accepts. The
+# Encodes the clipboard's RGBA pixels as the PNG every provider accepts, and
+# decodes PNG, JPEG, GIF and WebP image files under `Limits`, so a file that
+# claims a size past the ceiling is refused before its pixels are allocated. The
 # same release is already in arboard's image-data graph, so this names the API
-# without compiling a second encoder.
-image = { version = "=0.25.10", default-features = false, features = ["png"] }
+# without compiling a second PNG codec.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Draws an SVG into pixels, which `std` has no parser, path filler or glyph
+# shaper for. Only `text` is on, so no system font is scanned and no gzip
+# stream is inflated, and its own raster-image decoders are left off, so a
+# raster image embedded in an SVG is skipped rather than drawn; the `image`
+# crate decodes image files, never an SVG's. Fonts and every `href` are the
+# caller's: nothing it names is read from the machine.
+resvg = { version = "=0.50.0", default-features = false, features = ["text"] }
+# Encodes pixels as a Sixel payload for terminals that draw one, which `std`
+# cannot do: Sixel is a six-pixel-row text format over a palette, so the work is
+# choosing at most 256 colours and dithering to them, in a quantiser written for
+# it. The crate is pure Rust and takes pixels, never a file or a terminal.
+icy_sixel = { version = "=0.7.0" }
+# Draws a Mermaid flowchart, state, entity-relationship, sequence, gantt or
+# git graph diagram as box-drawing text, which `std` has no parser or graph
+# layout for: each type has its own grammar, and placing nodes in layers and
+# routing edges between them is a layout engine, not a few lines. It takes a
+# string and returns one, opening no file and no connection, and adds no colour
+# unless asked. It has no features of its own to turn off; `chrono` comes with
+# it, without its default features.
+mermaid-text = "=0.58.0"
+# Parses an SVG attribute's own grammar (path data, lengths with their units,
+# transforms, number lists, view boxes, the `font` shorthand), which `std`
+# cannot: the raster crate reads a picture's numbers with the very parser
+# `resvg` builds from, to bound their size before the build. Already in the
+# tree under `resvg`; pinned to the version it locks.
+svgtypes = { version = "=0.16.2" }
+# Splits a `style` attribute into declarations exactly as `resvg` does, so the
+# numbers a style gives are bounded alike. Already in the tree under `resvg`;
+# pinned to the version it locks.
+simplecss = { version = "=0.2.2" }
 # This workspace's own crates. Path dependencies, released together, so there is
 # no version to pin and no third party whose publish could move them.
 crucible-agents = { path = "crates/crucible-agents" }
@@ -55,6 +87,7 @@ crucible-mcp = { path = "crates/crucible-mcp" }
 crucible-models = { path = "crates/crucible-models" }
 crucible-privacy = { path = "crates/crucible-privacy" }
 crucible-provider = { path = "crates/crucible-provider" }
+crucible-raster = { path = "crates/crucible-raster" }
 crucible-registry = { path = "crates/crucible-registry" }
 crucible-runner = { path = "crates/crucible-runner" }
 crucible-runtime = { path = "crates/crucible-runtime" }
@@ -71,6 +104,9 @@ crucible-storage = { path = "crates/crucible-storage" }
 crucible-tools = { path = "crates/crucible-tools" }
 crucible-transport = { path = "crates/crucible-transport" }
 crucible-tui = { path = "crates/crucible-tui" }
+crucible-tui-diff = { path = "crates/crucible-tui-diff" }
+crucible-tui-math = { path = "crates/crucible-tui-math" }
+crucible-tui-mermaid = { path = "crates/crucible-tui-mermaid" }
 crucible-types = { path = "crates/crucible-types" }
 crucible-update = { path = "crates/crucible-update" }
 crucible-workspace = { path = "crates/crucible-workspace" }
@@ -86,19 +122,27 @@ tokio = { version = "=1.54.1", default-features = false }
 
 # Argument parsing. `derive` keeps the CLI surface declared next to the type it
 # produces rather than in a builder chain that drifts from it.
-clap = { version = "=4.6.7", features = ["derive"] }
+clap = { version = "=4.6.8", features = ["derive"] }
 
 # Shell completion scripts written from the command tree `clap` already holds.
 # `std` has no notion of a command tree, and a script written by hand for five
 # shells would drift from the flags the first time one is renamed. Default
 # features only: the dynamic-completion machinery, which would add `clap_lex`,
 # `shlex` and `is_executable`, is not used.
-clap_complete = "=4.6.11"
+clap_complete = "=4.6.12"
 
 # Error enums. Every module owns its error type; `thiserror` writes the
 # `Display` and `source` impls for it without erasing the type the way a
 # boxed error does. Derive only — nothing of it survives into the binary.
 thiserror = "=2.0.21"
+
+# Which words of a changed line changed: a diff over the line's words, so a
+# change draws the replaced word raised on both lines of its pair. `std` has no
+# sequence diff, and a longest-common-subsequence written here would be the
+# algorithm this is, without its bounds. The default `text` feature only.
+# `insta`, a test dependency, still takes 2.x, so a test build compiles both
+# majors; the shipped binary holds this one alone.
+similar = "=3.2.1"
 
 # Asks the terminal what colour its own background is, over OSC 11, and reads
 # the answer. `std` has no timed read on a file descriptor and `crossterm` has
@@ -109,6 +153,21 @@ thiserror = "=2.0.21"
 # prompt is left on take a ground blended off the reader's own, instead of one
 # this project guessed at.
 terminal-colorsaurus = "=1.0.3"
+
+# The terminal a question about images is asked of, found and held: whichever
+# of the standard streams is a terminal, or the controlling one, with the
+# standard streams locked so nothing else writes while a reply is read. `std`
+# can tell that a stream is a terminal but cannot reopen one read and write or
+# hold all three locks as one value. Already in the graph under
+# `terminal-colorsaurus`, so this compiles the same version once.
+terminal-trx = "=0.2.6"
+
+# Waits on a terminal for at most a deadline before a read, which is what lets
+# a terminal that never answers cost a bounded wait instead of a hung start.
+# `std` has no timed read on a file descriptor. Already in the graph under
+# `terminal-colorsaurus` and `tokio`; `os-ext` alone, for polling a descriptor
+# this process did not open through it.
+mio = { version = "=1.2.5", default-features = false, features = ["os-ext"] }
 
 # Parses fenced code so it can be drawn in more than one colour, and reads the
 # `.tmTheme` files that say what those colours are — which is the format every
@@ -134,7 +193,7 @@ syntect = { version = "=5.3.0", default-features = false, features = [
 # picker nobody uses. This is the same collection `bat` draws on, packaged for
 # syntect, so the names in the list are the names a reader already has an
 # opinion about.
-two-face = { version = "=0.5.2", default-features = false, features = [
+two-face = { version = "=0.5.3", default-features = false, features = [
     # `syntect-fancy` and not `syntect-default-fancy`: the latter turns on
     # syntect's whole default set, which drags in HTML output, dump *creation*
     # and a YAML parser for compiling syntax definitions from source. None of
@@ -177,7 +236,7 @@ httparse = "=1.10.1"
 # URI authorities and header names at the proxy boundary need a complete HTTP
 # grammar, including bracketed IPv6 and absolute-form targets. Already in the
 # tree under `hyper` and `http-body`.
-http = "=1.5.0"
+http = "=1.6.0"
 
 # HTTP, asynchronously: a client whose request waits on the runtime rather than
 # on a thread of its own. `hyper` is the
@@ -207,7 +266,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 # no system store, bundle or platform verifier is read, so a certificate is
 # trusted the same way on every machine. Named here for `crucible-http`, the one
 # crate that builds a client to verify a recipient.
-webpki-roots = "=1.0.10"
+webpki-roots = "=1.0.12"
 
 # JWT claims are base64url without padding. OpenAI subscription login needs the
 # selected ChatGPT account id from that bounded claim set; one decoder serves
@@ -230,7 +289,7 @@ getrandom = "=0.4.3"
 # one process. The version and variant bit layout, the monotonic tie-break
 # counter, and the timestamp recovery are format machinery this crate owns;
 # `std` cannot mint one and hand-rolling it would be a second partial codec.
-uuid = { version = "=1.29.0", features = ["v7"] }
+uuid = { version = "=1.29.3", features = ["v7"] }
 
 # SHA-256, wherever a one-way digest is needed. Browser OAuth uses RFC 7636
 # S256. Prompt-cache scope identity needs a digest of credential-owned material
@@ -239,7 +298,7 @@ uuid = { version = "=1.29.0", features = ["v7"] }
 # session records and release units are held to the content fingerprint it
 # takes. One audited implementation avoids partial handwritten digests, and the
 # crate has no runtime or platform dependencies.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 
 # The detached minisign signature the agent catalog is published with, checked
 # against the public keys compiled into the binary before a byte of the catalog
@@ -265,7 +324,7 @@ blake2 = { version = "=0.11.0", default-features = false }
 # Only their readers are used: nothing is unpacked by `tar`'s own extraction,
 # which is why its extended-attribute support is left off. `flate2` is already
 # in the tree under image decoding, at this version.
-flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 tar = { version = "=0.4.46", default-features = false }
 
 # A catalog agent's release may also be a bzip2-compressed tar. `std`
@@ -281,7 +340,7 @@ bzip2 = "=0.6.1"
 # parser. Only its reader is used, over stored and deflated members, which
 # `flate2` above inflates in pure Rust; nothing is extracted by the crate's own
 # extraction, so each member is checked before a byte of it is written.
-zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 
 # Search, and the directory walk that feeds it. These are ripgrep's own crates.
 # The budget is "grep within 1.25x of the rg binary", and the way to hold it is
@@ -292,10 +351,10 @@ zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate
 # exactly the large files where the budget is decided, and `grep-regex` is the
 # matcher it runs with — the half that turns a pattern into something applied to
 # a buffer rather than to a string.
-ignore = "=0.4.34"
-globset = "=0.4.21"
-grep-searcher = "=0.1.17"
-grep-regex = "=0.1.14"
+ignore = "=0.4.35"
+globset = "=0.4.22"
+grep-searcher = "=0.1.18"
+grep-regex = "=0.1.15"
 
 # JSON. Every wire protocol here speaks it, and context snapshots use its value
 # tree for the RFC 7386 merge-patch boundary. Hand-rolling either parser would
@@ -369,7 +428,7 @@ libc = "=0.2.191"
 # signal context — and the call that afterwards ends the process the way the
 # signal would have. Unix only. `crossterm` carries its own copy from the older
 # 0.3 line, so this is a second, small one.
-signal-hook = { version = "=0.4.5", default-features = false }
+signal-hook = { version = "=0.4.6", default-features = false }
 
 # Windows has no file mode, so the 0600 a session log is held at has to be
 # written as a DACL instead: one entry, for the account crucible is running as,
@@ -421,7 +480,7 @@ windows-sys = { version = "=0.61.2", features = [
 # its times in UTC, and says so. The provider crate takes it for the other
 # side of that hour: reading the RFC 3339 instant a vendor writes it as, which
 # `std` has no parser for.
-jiff = { version = "=0.2.38", default-features = false, features = [
+jiff = { version = "=1.1.0", default-features = false, features = [
     "std",
     "tz-system",
     "tzdb-zoneinfo",
@@ -503,11 +562,11 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-# `cargo run` has six targets to choose between — this one and the five bench
-# probes under `src/bin/`, which cargo compiles as binaries of this package
-# whether or not a release ships them. Without this key it refuses to choose and
-# asks for `--bin`, which is a question about this repository's layout put to
-# somebody who only wanted to start crucible.
+# `cargo run` has more than one target to choose between — this one and every
+# binary under `src/bin/`, the bench probes among them, which cargo compiles as
+# binaries of this package whether or not a release ships them. Without this
+# key it refuses to choose and asks for `--bin`, which is a question about this
+# repository's layout put to somebody who only wanted to start crucible.
 default-run = "crucible"
 
 # One shipped binary. The short `cru` name is a symlink created by the
@@ -517,6 +576,91 @@ default-run = "crucible"
 [[bin]]
 name = "crucible"
 path = "src/main.rs"
+
+# Performance probes with no unit tests of their own stay behind `bench-probes`
+# (and `test = false`), so `cargo test --workspace` and `cargo build -p
+# crucible-code` do not compile and link twenty-six extra probe executables on
+# every test shard or local build. `scripts/sh/bench.sh`, `cargo clippy
+# --all-targets --all-features` and `cargo check --all-features` still build
+# and lint every one of them; the six probes that own unit tests or required
+# cases stay unconditional.
+[[bin]]
+name = "bench-cli-exit"
+path = "src/bin/bench-cli-exit.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-frame-colour"
+path = "src/bin/bench-first-frame-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-input"
+path = "src/bin/bench-first-input.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-input-colour"
+path = "src/bin/bench-first-input-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-grep"
+path = "src/bin/bench-grep.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-native-frame"
+path = "src/bin/bench-native-frame.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-native-frame-colour"
+path = "src/bin/bench-native-frame-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-picture-wait"
+path = "src/bin/bench-picture-wait.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-read-back"
+path = "src/bin/bench-read-back.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-resume-preview"
+path = "src/bin/bench-resume-preview.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-session-rss"
+path = "src/bin/bench-session-rss.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-tex-slab"
+path = "src/bin/bench-tex-slab.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-tools"
+path = "src/bin/bench-tools.rs"
+test = false
+required-features = ["bench-probes"]
 
 # Every crate the command line names. What a run is built from is composed in
 # `crucible-app`; what is named here are the contract values the terminal draws
@@ -589,6 +733,20 @@ crucible-tools.workspace = true
 # never names the file.
 crucible-session.workspace = true
 crucible-tui.workspace = true
+# What draws a tool's edit: the same box a `diff` fence in an answer is drawn
+# in, so the two cannot drift apart.
+crucible-tui-diff.workspace = true
+# What draws math in an answer as text, in every renderer of a session.
+crucible-tui-math.workspace = true
+# What draws a Mermaid diagram in an answer as text, in every renderer of a
+# session.
+crucible-tui-mermaid.workspace = true
+# What turns a drawer's picture into pixels and a PNG. A session draws a
+# diagram's picture through it for a terminal that confirmed Kitty, the drawing
+# probe times a diagram's picture rasterised and encoded through it, and the
+# command line's tests hold the font it draws with to the characters a drawer
+# lets into a picture.
+crucible-raster.workspace = true
 image.workspace = true
 # The hash an attachment is recorded under, taken here because this is where a
 # file is attached and the runner compares it on every request afterwards. Both
@@ -608,6 +766,9 @@ thiserror.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
+# Reads back what a drag over the window put on the clipboard, which the
+# terminal is sent as base64 text; std has no decoder for it.
+base64.workspace = true
 # Named by the integration tests alone, which drive the seams these two own from
 # outside: what an extension sweep finds, and what hosting a server comes to.
 # The shipped command line reaches both through the application crate and names
@@ -628,8 +789,9 @@ crucible-session = { workspace = true, features = ["proof"] }
 # drive one by hand.
 crucible-runtime = { workspace = true, features = ["proof"] }
 # The application, with the accessor a test reads the runner behind a
-# conversation through for what no front end reads off it, and that chooses
-# the agents the binary can start from an environment variable. Dev-only for
+# conversation through for what no front end reads off it, that chooses the
+# agents the binary can start from an environment variable, and that wires a
+# questions handle as startup does. Dev-only for
 # the same reason as the two above.
 crucible-app = { workspace = true, features = ["proof"] }
 # The scripted stand-in for an installed agent, which the whole-screen captures
@@ -648,18 +810,30 @@ insta.workspace = true
 # standing where the application's own runtime stands for a conversation.
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
+[features]
+# Enables the testless performance probe binaries under `src/bin/`. Adds no
+# dependencies and changes nothing in `crucible` itself; `scripts/sh/bench.sh`
+# asks for it when building probes.
+bench-probes = []
+# The colour-on memory probe's build: every display formula is answered with one
+# kept picture, made without TeX or the sandbox, so the probe measures sixteen
+# math pictures kept on any runner. In no `default` and turned on by nothing
+# else; `scripts/sh/bench.sh` alone asks for it, for a copy of `crucible` that
+# never ships, and `scripts/sh/repo-checks.sh` holds it there.
+bench-math-stand-in = []
+
 # The Linux benchmark probes run the shipped binary behind a controlling pseudo
 # terminal and render into a bounded kernel pipe, and the one test that runs
 # crucible the way a person does drives it through a pty the same way. `std`
 # can spawn the process and read the descriptors but cannot open the pty pair,
-# put its far side in raw mode, set its window size, bound a pipe or say how
-# long the clock tick is that `/proc` counts a process's CPU time in. `rustix`
-# and its version are already in the runtime graph, so this turns features on
-# rather than adding a crate; only the safe system-call wrappers the probes and
-# that test name become reachable, and no pty or pipe code is reached by
-# crucible itself.
+# put its far side in raw mode, set its window size, make it a probe's own
+# standard input, bound a pipe or say how long the clock tick is that `/proc`
+# counts a process's CPU time in. `rustix` and its version are already in the
+# runtime graph, so this turns features on rather than adding a crate; only the
+# safe system-call wrappers the probes and that test name become reachable, and
+# no pty or pipe code is reached by crucible itself.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["param", "pipe", "pty", "termios"] }
+rustix = { workspace = true, features = ["param", "pipe", "pty", "stdio", "termios"] }
 
 # What hears a hang-up or a termination while a turn is running, so the turn is
 # stopped and written down instead of lost, and a resize, so the next frame is
@@ -701,6 +875,15 @@ strip = "symbols"
 [profile.bench]
 inherits = "release"
 
+# Optimize third-party dependencies in development and test builds. Workspace
+# crates stay unoptimized for fast edit-compile cycles, while dependency
+# crates (archive codecs, regex engines, syntax highlighting, Unicode width,
+# diffing, JSON and TLS) compile once per lockfile and are cached across CI
+# runs. Optimizing them speeds up archive, layout and property tests several
+# times over without changing release builds.
+[profile.dev.package."*"]
+opt-level = 2
+
 # The sandbox backends digest the Bubblewrap executable they find, up to 64 MiB,
 # and the files a projection copies in, and a pinned agent release's archive is
 # digested before it is unpacked. Unoptimized, a digest of that much input takes
@@ -709,4 +892,19 @@ inherits = "release"
 # single-machine suite has a time limit, so the one crate that computes them is
 # optimized in the builds tests use.
 [profile.dev.package.sha2]
+opt-level = 3
+
+# The picture crate draws hostile SVG and decodes hostile images, and its
+# generated corpus runs thousands of them. Unoptimized, the renderer takes
+# seconds for a picture a release build draws in milliseconds, so the corpus
+# would not finish in a gate's time, and it needs far more stack to recurse as
+# deep as the parser allows. The crates that do that work are optimized in the
+# builds tests use.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.usvg]
 opt-level = 3

@@ -68,7 +68,15 @@ impl Emulator {
     /// Replays `bytes` onto the buffer.
     fn feed(&mut self, bytes: &str) {
         let mut left = bytes.chars().peekable();
+        // The marks after a picture's placeholder name its row and column,
+        // and go into the placeholder's cell as a terminal puts them.
+        let mut placed = false;
         while let Some(character) = left.next() {
+            let mark = placed && unicode_width::UnicodeWidthChar::width(character) == Some(0);
+            placed = character == '\u{10EEEE}' || mark;
+            if mark {
+                continue;
+            }
             match character {
                 '\r' => {
                     self.at.1 = 0;
@@ -90,9 +98,9 @@ impl Emulator {
                         };
                         self.control(ending, &parameters);
                     }
-                    Some(']') => {
+                    Some(opened @ (']' | '_' | 'P' | '^' | 'X')) => {
                         while let Some(byte) = left.next() {
-                            if byte == '\x07' {
+                            if byte == '\x07' && opened == ']' {
                                 break;
                             }
                             if byte == '\x1b' && left.peek() == Some(&'\\') {
@@ -2036,4 +2044,2760 @@ fn a_native_mark_waiting_when_the_transcript_empties_is_dropped() {
         ],
         "{all:#?}"
     );
+}
+
+/// What a native session on `window` keeps of `answer` once it has settled
+/// at `columns` by `rows`: every row but the box's and the blank ones.
+fn answered_natively(
+    window: &Window,
+    answer: &str,
+    resized: Option<(usize, usize)>,
+) -> Vec<String> {
+    answered_natively_in(window, Glyphs::Unicode, answer, resized)
+}
+
+/// [`answered_natively`], drawing with `glyphs`.
+fn answered_natively_in(
+    window: &Window,
+    glyphs: Glyphs,
+    answer: &str,
+    resized: Option<(usize, usize)>,
+) -> Vec<String> {
+    answered_natively_in_pieces(window, glyphs, &[answer], resized)
+}
+
+/// [`answered_natively_in`], the answer arriving as `pieces`, one delta each.
+fn answered_natively_in_pieces(
+    window: &Window,
+    glyphs: Glyphs,
+    pieces: &[&str],
+    resized: Option<(usize, usize)>,
+) -> Vec<String> {
+    let mut render = native(window);
+    render.draws(glyphs);
+    render.wears(colourful());
+    stands(&mut render);
+    for piece in pieces {
+        render.stream(piece).unwrap();
+    }
+    render.settle().unwrap();
+    stands(&mut render);
+    render.seal().unwrap();
+    if let Some((columns, rows)) = resized {
+        settles_at(window, &mut render, columns, rows);
+    }
+    let (boxed, _) = boxed();
+    let boxed: Vec<String> = boxed.iter().map(Row::text).collect();
+    window
+        .all()
+        .into_iter()
+        .filter(|row| !row.trim().is_empty() && !boxed.contains(row))
+        .collect()
+}
+
+#[test]
+fn a_native_table_narrowed_is_the_table_a_window_that_narrow_draws() {
+    let table = "| name | what it does | since |\n|---|---|---|\n\
+         | alpha | reads the markdown out of a stream | 0.1 |\n\
+         | beta | lays a table against the window | 0.2 |\n";
+    let fresh = answered_natively(&Window::new(30, 20), table, None);
+    let narrowed = answered_natively(&Window::new(60, 20), table, Some((30, 20)));
+
+    assert_eq!(narrowed, fresh);
+}
+
+#[test]
+fn a_native_table_written_without_outer_bars_is_drawn_as_a_table() {
+    let rows = answered_natively(&Window::new(40, 8), "a | b\n--|--\n1 | 2\n", None);
+
+    assert!(!rows.iter().any(|row| row.contains("--|--")), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.contains('│')), "{rows:#?}");
+}
+
+#[test]
+fn a_native_frame_drawn_while_a_header_is_in_doubt_leaves_what_drawing_the_whole_answer_leaves() {
+    // A frame between two deltas, wherever the answer is cut: inside the
+    // header, between it and the delimiter row, or inside that row. What
+    // reached the scrollback is what one delta gives, so no header was sent
+    // out as prose that the table then repeated.
+    let answer = "before\n\nname | what it does\n--|--\nalpha | first\n\nafter\n";
+    let fresh = answered_natively(&Window::new(40, 10), answer, None);
+    assert!(fresh.iter().any(|row| row.contains('│')), "{fresh:#?}");
+    assert!(
+        !fresh
+            .iter()
+            .any(|row| row.contains("name | what") || row.contains("--|--")),
+        "{fresh:#?}"
+    );
+
+    for cut in 0..=answer.len() {
+        let (first, second) = answer.split_at(cut);
+        let window = Window::new(40, 10);
+        let mut render = native(&window);
+        render.wears(colourful());
+        stands(&mut render);
+        render.stream(first).unwrap();
+        stands(&mut render);
+        render.stream(second).unwrap();
+        render.settle().unwrap();
+        stands(&mut render);
+        render.seal().unwrap();
+
+        let (boxed, _) = boxed();
+        let boxed: Vec<String> = boxed.iter().map(Row::text).collect();
+        let rows: Vec<String> = window
+            .all()
+            .into_iter()
+            .filter(|row| !row.trim().is_empty() && !boxed.contains(row))
+            .collect();
+        assert_eq!(rows, fresh, "cut at {cut}");
+    }
+}
+
+/// A call that writes under the line an answer left open.
+type Writes = fn(&mut Renderer<Window>);
+
+/// What a native screen is left holding when `call` writes under an answer
+/// cut at `cut`, then the rest of the answer arrives.
+fn written_under_the_cut(cut: &str, call: Writes) -> Vec<String> {
+    let window = Window::new(40, 12);
+    let mut render = native(&window);
+    render.wears(colourful());
+    stands(&mut render);
+    render.stream(&format!("before\n\n{cut}")).unwrap();
+    call(&mut render);
+    render.stream("\n--|--\nalpha | 0.1\n\nafter\n").unwrap();
+    render.settle().unwrap();
+    stands(&mut render);
+    render.seal().unwrap();
+    let (boxed, _) = boxed();
+    let boxed: Vec<String> = boxed.iter().map(Row::text).collect();
+    window
+        .all()
+        .into_iter()
+        .filter(|row| !row.trim().is_empty() && !boxed.contains(row))
+        .collect()
+}
+
+#[test]
+fn a_native_call_that_writes_under_a_header_in_doubt_ends_it_as_the_prose_it_was() {
+    // Presenting rows, committing a line and writing a prompt each end the
+    // line an answer left open, and a header that is still only a guess is
+    // the prose it looked like when they do: said once in the scrollback,
+    // with the same rows for the same words that could not have been a header.
+    let calls: [(&str, Writes); 3] = [
+        ("present", |render| {
+            render.present(&[row("component")]).unwrap();
+        }),
+        ("commit", |render| render.commit("note").unwrap()),
+        ("prompt", |render| {
+            render.prompt(Slot::Plain, "note").unwrap();
+        }),
+    ];
+    for (name, call) in calls {
+        for cut in [
+            "name | what it does\n",
+            "name | what",
+            "name | what it does\n--",
+        ] {
+            let doubtful = written_under_the_cut(cut, call);
+            let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+                .iter()
+                .map(|row| row.replace(" - ", " | "))
+                .collect();
+
+            assert_eq!(
+                doubtful
+                    .iter()
+                    .filter(|row| row.contains("name | what"))
+                    .count(),
+                1,
+                "{name} {cut:?}: {doubtful:#?}"
+            );
+            assert_eq!(doubtful, plain, "{name} {cut:?}");
+        }
+    }
+}
+
+#[test]
+fn a_native_responsive_block_laid_under_a_header_in_doubt_ends_it_as_the_prose_it_was() {
+    // On a native screen a block that keeps what lays it ends the line an
+    // answer left open, and a header still in doubt goes to the scrollback as
+    // the prose it looked like, said once, never as a table made of it later.
+    let call: Writes = |render| {
+        render
+            .responsive(9, Box::new(|_| vec![row("component")]))
+            .unwrap();
+    };
+    for cut in [
+        "name | what it does\n",
+        "name | what",
+        "name | what it does\n--",
+    ] {
+        let doubtful = written_under_the_cut(cut, call);
+        let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+            .iter()
+            .map(|row| row.replace(" - ", " | "))
+            .collect();
+
+        assert_eq!(
+            doubtful
+                .iter()
+                .filter(|row| row.contains("name | what"))
+                .count(),
+            1,
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert!(
+            !doubtful.iter().any(|row| row.contains('│')),
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert_eq!(doubtful, plain, "{cut:?}");
+    }
+}
+
+#[test]
+fn a_native_block_charged_as_laid_under_a_header_in_doubt_ends_it_as_the_prose_it_was() {
+    // As the responsive block, for the one charged as its rows: the header
+    // still in doubt reaches the scrollback once, as the prose it looked like.
+    let call: Writes = |render| {
+        render
+            .responsive_as_laid(Box::new(|_| vec![row("component")]))
+            .unwrap();
+    };
+    for cut in [
+        "name | what it does\n",
+        "name | what",
+        "name | what it does\n--",
+    ] {
+        let doubtful = written_under_the_cut(cut, call);
+        let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+            .iter()
+            .map(|row| row.replace(" - ", " | "))
+            .collect();
+
+        assert_eq!(
+            doubtful
+                .iter()
+                .filter(|row| row.contains("name | what"))
+                .count(),
+            1,
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert!(
+            !doubtful.iter().any(|row| row.contains('│')),
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert_eq!(doubtful, plain, "{cut:?}");
+    }
+}
+
+#[test]
+fn a_native_opening_laid_under_a_header_in_doubt_ends_it_as_the_prose_it_was() {
+    // The opening ends the line an answer left open the same way on a native
+    // screen: the header still in doubt reaches the scrollback once, as prose.
+    let call: Writes = |render| {
+        render
+            .opens(Box::new(|_, _| vec![row("component")]))
+            .unwrap();
+    };
+    for cut in [
+        "name | what it does\n",
+        "name | what",
+        "name | what it does\n--",
+    ] {
+        let doubtful = written_under_the_cut(cut, call);
+        let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+            .iter()
+            .map(|row| row.replace(" - ", " | "))
+            .collect();
+
+        assert_eq!(
+            doubtful
+                .iter()
+                .filter(|row| row.contains("name | what"))
+                .count(),
+            1,
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert!(
+            !doubtful.iter().any(|row| row.contains('│')),
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert_eq!(doubtful, plain, "{cut:?}");
+    }
+}
+
+#[test]
+fn a_native_divider_laid_under_a_header_in_doubt_ends_it_as_the_prose_it_was() {
+    // A divider parts what is above it in the scrollback from what follows,
+    // so a header still in doubt over it goes there once, as the prose it
+    // looked like, and the delimiter row that comes later makes no table of it.
+    let call: Writes = |render| render.divides("new session").unwrap();
+    for cut in [
+        "name | what it does\n",
+        "name | what",
+        "name | what it does\n--",
+    ] {
+        let doubtful = written_under_the_cut(cut, call);
+        let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+            .iter()
+            .map(|row| row.replace(" - ", " | "))
+            .collect();
+
+        assert_eq!(
+            doubtful
+                .iter()
+                .filter(|row| row.contains("name | what"))
+                .count(),
+            1,
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert!(
+            !doubtful.iter().any(|row| row.contains('│')),
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert_eq!(doubtful, plain, "{cut:?}");
+    }
+}
+
+#[test]
+fn a_native_transcript_emptied_under_a_header_in_doubt_ends_it_as_the_prose_it_was() {
+    // Emptying a native transcript writes what it held out to the scrollback,
+    // so a header still in doubt goes there once, as the prose it looked like,
+    // and the delimiter row that comes later makes no table of it.
+    let call: Writes = |render| render.empties().unwrap();
+    for cut in [
+        "name | what it does\n",
+        "name | what",
+        "name | what it does\n--",
+    ] {
+        let doubtful = written_under_the_cut(cut, call);
+        let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+            .iter()
+            .map(|row| row.replace(" - ", " | "))
+            .collect();
+
+        assert_eq!(
+            doubtful
+                .iter()
+                .filter(|row| row.contains("name | what"))
+                .count(),
+            1,
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert!(
+            !doubtful.iter().any(|row| row.contains('│')),
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert_eq!(doubtful, plain, "{cut:?}");
+    }
+}
+
+#[test]
+fn a_native_answer_hung_while_a_header_is_in_doubt_ends_it_as_the_prose_it_was() {
+    // Hanging what was written under a result mark ends the line an answer
+    // left open, so on a native screen a header still in doubt reaches the
+    // scrollback once, marked, as the prose it looked like.
+    let call: Writes = |render| {
+        let last = render.lines().saturating_sub(1);
+        render.subordinate(last, Glyphs::Unicode).unwrap();
+    };
+    for cut in [
+        "name | what it does\n",
+        "name | what",
+        "name | what it does\n--",
+    ] {
+        let doubtful = written_under_the_cut(cut, call);
+        let plain: Vec<String> = written_under_the_cut(&cut.replace('|', "-"), call)
+            .iter()
+            .map(|row| row.replace(" - ", " | "))
+            .collect();
+
+        assert_eq!(
+            doubtful
+                .iter()
+                .filter(|row| row.contains("name | what"))
+                .count(),
+            1,
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert!(
+            !doubtful.iter().any(|row| row.contains('│')),
+            "{cut:?}: {doubtful:#?}"
+        );
+        assert_eq!(doubtful, plain, "{cut:?}");
+    }
+}
+
+#[test]
+fn a_native_line_still_arriving_is_on_screen_whatever_it_could_turn_out_to_be() {
+    let window = Window::new(40, 8);
+    let mut render = native(&window);
+    render.wears(colourful());
+    stands(&mut render);
+    render.stream("It is started. That is all.").unwrap();
+    render.seal().unwrap();
+
+    let rows = window.all();
+    assert!(
+        rows.iter().any(|row| row.contains("That is all.")),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_native_header_stalled_part_way_never_reaches_the_scrollback_as_prose() {
+    // A window this short pushes every finished line out into the terminal's
+    // own buffer, which cannot take one back: so a header that turned out to
+    // be a table's must never have been finished while it was in doubt.
+    let window = Window::new(40, 6);
+    let mut render = native(&window);
+    render.wears(colourful());
+    stands(&mut render);
+    let piece = |render: &mut Renderer<Window>, text: &str| {
+        render.stream(text).unwrap();
+        render
+            .under(&[row("* thinking")], None, Palette::plain())
+            .unwrap();
+        render.seal().unwrap();
+        window.all()
+    };
+    let has = |rows: &[String], needle: &str| rows.iter().any(|row| row.contains(needle));
+
+    let rows = piece(&mut render, "one\ntwo\nthree\nfour\n\nname | wha");
+    assert!(has(&rows, "name | wha"), "{rows:#?}");
+
+    let rows = piece(&mut render, "t it does\n");
+    assert!(has(&rows, "name | what it does"), "{rows:#?}");
+
+    let rows = piece(&mut render, "--|--\n");
+    assert!(!has(&rows, "name | what"), "{rows:#?}");
+    assert!(!has(&rows, "--|--"), "{rows:#?}");
+
+    let rows = piece(&mut render, "alpha | first\nbeta | second\n\n");
+    assert!(has(&rows, "alpha"), "{rows:#?}");
+
+    render.settle().unwrap();
+    render.under(&[], None, Palette::plain()).unwrap();
+    stands(&mut render);
+    render.seal().unwrap();
+    let rows = window.all();
+    assert!(!has(&rows, "name | what"), "{rows:#?}");
+    assert!(!has(&rows, "--|--"), "{rows:#?}");
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("name") && row.contains('│')),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_native_table_written_without_outer_bars_narrowed_is_the_table_a_window_that_narrow_draws() {
+    let table = "name | what it does | since\n--|--|--\n\
+         alpha | reads the markdown out of a stream | 0.1\n\
+         beta | lays a table against the window | 0.2\n";
+    let fresh = answered_natively(&Window::new(30, 20), table, None);
+    assert!(
+        fresh.iter().filter(|row| row.contains('│')).count() >= 3,
+        "{fresh:#?}"
+    );
+    let narrowed = answered_natively(&Window::new(60, 20), table, Some((30, 20)));
+
+    assert_eq!(narrowed, fresh);
+}
+
+#[test]
+fn a_native_table_written_without_outer_bars_draws_its_structure_in_the_glyphs_worn() {
+    let rows = answered_natively_in(
+        &Window::new(40, 8),
+        Glyphs::Ascii,
+        "a | b\n--|--\n1 | 2\n",
+        None,
+    );
+
+    let rows: Vec<&str> = rows.iter().map(|row| row.trim_end()).collect();
+    assert_eq!(rows, ["a | b", "--+--", "1 | 2"], "{rows:#?}");
+}
+
+#[test]
+fn a_native_answer_cut_anywhere_draws_the_table_written_without_outer_bars_the_whole_answer_draws()
+{
+    let answer = "before\n\na | b\n--|--\n1 | 2\n\nafter\n";
+    let window = Window::new(40, 12);
+    let whole = answered_natively(&window, answer, None);
+    assert!(whole.iter().any(|row| row.contains('│')), "{whole:#?}");
+
+    for cut in 1..answer.len() {
+        let rows = answered_natively_in_pieces(
+            &Window::new(40, 12),
+            Glyphs::Unicode,
+            &[&answer[..cut], &answer[cut..]],
+            None,
+        );
+        assert_eq!(rows, whole, "cut at {cut}");
+    }
+}
+
+#[test]
+fn a_native_rule_narrowed_is_still_one_row() {
+    let rows = answered_natively(
+        &Window::new(40, 10),
+        "above\n\n---\n\nbelow\n",
+        Some((25, 10)),
+    );
+
+    let ruled: Vec<&String> = rows.iter().filter(|row| row.contains('─')).collect();
+    assert_eq!(
+        ruled
+            .iter()
+            .map(|row| crate::width::columns(row))
+            .collect::<Vec<_>>(),
+        [25],
+        "{rows:#?}"
+    );
+}
+
+/// What a native session on a window `columns` wide keeps of `answer`, which
+/// arrives as `pieces`, once it has settled.
+fn kept_natively(columns: usize, glyphs: Glyphs, pieces: &[&str]) -> Vec<String> {
+    answered_natively_in_pieces(&Window::new(columns, 30), glyphs, pieces, None)
+        .into_iter()
+        .map(|row| row.trim_end().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_native_setext_underline_is_read_rather_than_drawn() {
+    let rows = answered_natively(
+        &Window::new(40, 12),
+        "Title\n=====\n\nSub\n---\n\nprose\n",
+        None,
+    );
+
+    assert!(!rows.iter().any(|row| row.contains("=====")), "{rows:#?}");
+    assert!(!rows.iter().any(|row| row.contains("---")), "{rows:#?}");
+    let is_rule = |row: &str| {
+        let row = row.trim();
+        !row.is_empty() && row.chars().all(|c| matches!(c, '─' | '━'))
+    };
+    let above = std::iter::once("").chain(rows.iter().map(String::as_str));
+    for (over, row) in above.zip(rows.iter()) {
+        if is_rule(row) {
+            assert!(
+                row.trim().chars().count() <= over.trim().chars().count(),
+                "a rule under {over:?} is wider than its words: {rows:#?}"
+            );
+        }
+    }
+    assert!(rows.iter().any(|row| row.contains("Title")));
+    assert!(rows.iter().any(|row| row.contains("Sub")));
+}
+
+#[test]
+fn a_native_setext_heading_wears_a_rule_as_wide_as_its_words_in_both_sets() {
+    let answer = "Title\n=====\n\nSub\n---\n\nprose\n";
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &[answer]),
+        ["Title", "━━━━━", "Sub", "───", "prose"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Ascii, &[answer]),
+        ["Title", "=====", "Sub", "---", "prose"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Ascii, &["Title\n==========\n"]),
+        ["Title", "====="]
+    );
+}
+
+#[test]
+fn a_native_title_and_its_underline_in_two_deltas_are_one_heading() {
+    for pieces in [
+        ["Title\n", "=====\n"].as_slice(),
+        ["Ti", "tle", "\n", "=", "====", "\n"].as_slice(),
+        ["Title\n=====", "\n"].as_slice(),
+        ["Title\n", "=====\n\nafter\n"].as_slice(),
+    ] {
+        let rows = kept_natively(40, Glyphs::Unicode, pieces);
+        assert_eq!(
+            rows.iter().filter(|row| row.contains("Title")).count(),
+            1,
+            "{pieces:?}: {rows:#?}"
+        );
+        assert_eq!(
+            rows.iter().take(2).map(String::as_str).collect::<Vec<_>>(),
+            ["Title", "━━━━━"],
+            "{pieces:?}: {rows:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_native_dashed_row_under_something_that_is_not_a_paragraph_stays_a_full_width_rule() {
+    let rule = "─".repeat(40);
+    for answer in [
+        "---\n",
+        "above\n\n---\n",
+        "- item\n---\n",
+        "> quote\n---\n",
+        "# Foo\n---\n",
+        "```\ncode\n```\n---\n",
+        "| a | b |\n|---|---|\n| 1 | 2 |\n---\n",
+    ] {
+        let rows = kept_natively(40, Glyphs::Unicode, &[answer]);
+        assert_eq!(rows.last(), Some(&rule), "{answer:?}: {rows:#?}");
+    }
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["one cell\n---\n"]),
+        ["one cell", "────────"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["a | b\n--|--\n1 | 2\n"]).len(),
+        3
+    );
+}
+
+#[test]
+fn a_native_heading_that_wraps_wears_a_rule_as_wide_as_its_last_row() {
+    let rows = kept_natively(16, Glyphs::Unicode, &["A title long enough to wrap\n=\n"]);
+    assert!(rows.len() > 2, "{rows:#?}");
+    let [.., words, rule] = rows.as_slice() else {
+        panic!("{rows:#?}");
+    };
+    assert_eq!(*rule, "━".repeat(crate::width::columns(words)), "{rows:#?}");
+}
+
+#[test]
+fn a_native_heading_is_laid_out_again_at_a_new_width_and_in_a_new_glyph_set() {
+    let answer = "A title long enough to wrap\n=====\n\nAnd a second one to wrap\n---\n";
+    let narrowed = answered_natively(&Window::new(40, 30), answer, Some((16, 30)));
+    let narrowed: Vec<String> = narrowed
+        .iter()
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    assert!(
+        narrowed.iter().any(|row| row.contains('━')),
+        "{narrowed:#?}"
+    );
+    assert_eq!(narrowed, kept_natively(16, Glyphs::Unicode, &[answer]));
+
+    // The set changes after the answer is kept; the next replay is in it.
+    let window = Window::new(40, 30);
+    let mut render = native(&window);
+    render.wears(colourful());
+    stands(&mut render);
+    render.stream(answer).unwrap();
+    render.settle().unwrap();
+    stands(&mut render);
+    render.seal().unwrap();
+    render.draws(Glyphs::Ascii);
+    settles_at(&window, &mut render, 16, 30);
+    let (boxed, _) = boxed();
+    let boxed: Vec<String> = boxed.iter().map(Row::text).collect();
+    let replayed: Vec<String> = window
+        .all()
+        .into_iter()
+        .filter(|row| !row.trim().is_empty() && !boxed.contains(row))
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    assert!(
+        replayed.iter().any(|row| row.starts_with('=')),
+        "{replayed:#?}"
+    );
+    assert_eq!(replayed, kept_natively(16, Glyphs::Ascii, &[answer]));
+}
+
+#[test]
+fn a_native_underline_at_the_end_of_the_message_or_with_trailing_blanks_counts() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["Title\n====="]),
+        ["Title", "━━━━━"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["Sub\n---"]),
+        ["Sub", "───"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["Title\n===\t\n"]),
+        ["Title", "━━━━━"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["Sub\n---\t\n"]),
+        ["Sub", "───"]
+    );
+}
+
+#[test]
+fn a_native_underline_and_a_title_of_the_most_the_reader_holds_are_headings_and_one_more_is_not() {
+    assert_eq!(
+        kept_natively(
+            200,
+            Glyphs::Unicode,
+            &[&format!("Sub\n{}\n", "-".repeat(128))]
+        ),
+        ["Sub", "───"]
+    );
+    assert_eq!(
+        kept_natively(
+            200,
+            Glyphs::Unicode,
+            &[&format!("Title\n{}\n", "=".repeat(128))]
+        ),
+        ["Title", "━━━━━"]
+    );
+    assert_eq!(
+        kept_natively(
+            200,
+            Glyphs::Unicode,
+            &[&format!("Sub\n{}\n", "-".repeat(129))]
+        ),
+        ["Sub".to_owned(), "─".repeat(200)]
+    );
+    assert_eq!(
+        kept_natively(
+            200,
+            Glyphs::Unicode,
+            &[&format!("Title\n{}\n", "=".repeat(129))]
+        ),
+        ["Title".to_owned(), "=".repeat(129)]
+    );
+    for (underline, heavy) in [("---", false), ("===", true)] {
+        let long = "t".repeat(128);
+        let rule = if heavy { "━" } else { "─" }.repeat(128);
+        assert_eq!(
+            kept_natively(200, Glyphs::Unicode, &[&format!("{long}\n{underline}\n")]),
+            [long.clone(), rule]
+        );
+
+        let longer = "t".repeat(129);
+        let expected = if heavy {
+            underline.to_owned()
+        } else {
+            "─".repeat(200)
+        };
+        assert_eq!(
+            kept_natively(200, Glyphs::Unicode, &[&format!("{longer}\n{underline}\n")]),
+            [longer, expected]
+        );
+    }
+}
+
+#[test]
+fn a_native_indented_atx_heading_wears_a_rule_as_wide_as_its_words_and_not_its_indent() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["  # Title\nafter\n"]),
+        ["  Title", "━━━━━", "after"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["   ## Sub\nafter\n"]),
+        ["   Sub", "───", "after"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Ascii, &["  # Title"]),
+        ["  Title", "====="]
+    );
+}
+
+#[test]
+fn a_native_title_of_markers_or_opening_with_a_dollar_or_a_backslash_is_a_heading() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["**\n---\n"]),
+        ["**", "──"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["--\n---\n"]),
+        ["--", "──"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["$5\n---\n"]),
+        ["$5", "──"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["\\*x\n===\n"]),
+        ["*x", "━━"]
+    );
+}
+
+#[test]
+fn a_native_answer_cut_anywhere_draws_the_setext_heading_the_whole_answer_draws() {
+    for answer in [
+        "intro\n\nTitle\n=====\n\nSub\n---\nafter\n",
+        "intro line\nTitle with **bold**\n=\nafter\n",
+        "$5\n---\nx\n\\*x\n===\nend\n",
+    ] {
+        let whole = kept_natively(40, Glyphs::Unicode, &[answer]);
+        assert!(
+            whole
+                .iter()
+                .any(|row| row.contains('━') || row.contains('─')),
+            "{answer:?} drew no rule: {whole:#?}"
+        );
+
+        for cut in 1..answer.len() {
+            let rows = kept_natively(40, Glyphs::Unicode, &[&answer[..cut], &answer[cut..]]);
+            assert_eq!(rows, whole, "cut at {cut} of {answer:?}");
+        }
+    }
+}
+
+#[test]
+fn a_native_answer_cut_anywhere_draws_the_indented_block_the_whole_answer_draws() {
+    let answer = "para\n\n    let total = first_value + second_value;\n\n    done();\n---\n\nmore\n\n    code\n===\n";
+    let whole = kept_natively(40, Glyphs::Unicode, &[answer]);
+    for row in ["┌─", "│ done();", "└─", "│ code", "==="] {
+        assert!(
+            whole.iter().any(|kept| kept.trim_start() == row),
+            "{row:?} is not kept: {whole:#?}"
+        );
+    }
+    assert!(
+        whole.iter().any(|row| row.trim_start().starts_with('┆')),
+        "no wrapped code row: {whole:#?}"
+    );
+    assert!(!whole.iter().any(|row| row.contains('━')), "{whole:#?}");
+
+    for cut in 1..answer.len() {
+        let rows = kept_natively(40, Glyphs::Unicode, &[&answer[..cut], &answer[cut..]]);
+        assert_eq!(rows, whole, "cut at {cut} of {answer:?}");
+    }
+}
+
+#[test]
+fn a_native_title_that_proved_prose_reaches_the_scrollback_once_as_the_prose_it_was() {
+    let rows = kept_natively(40, Glyphs::Unicode, &["Title\n", "not an underline\n"]);
+    assert_eq!(rows, ["Title", "not an underline"]);
+}
+
+/// An item long enough to wrap at thirty columns onto three rows or more.
+const LONG_ITEM: &str = "long enough that it has to wrap onto another row, and then one more";
+
+#[test]
+fn a_native_wrapped_item_hangs_under_its_words() {
+    for (marker, hang) in [("- a bullet", 2), ("1. a number", 3)] {
+        let answer = format!("{marker} {LONG_ITEM}\n");
+        for resized in [None, Some((30, 12))] {
+            let columns = if resized.is_some() { 60 } else { 30 };
+            let rows = answered_natively(&Window::new(columns, 12), &answer, resized);
+
+            assert!(rows.len() > 2, "{rows:#?}");
+            for row in rows.iter().skip(1) {
+                let indent = row.len() - row.trim_start().len();
+                assert_eq!(indent, hang, "{row:?} does not hang under the words");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_native_wrapped_quote_keeps_its_bar_on_every_row() {
+    let answer = format!("> a quote {LONG_ITEM}\n");
+    for resized in [None, Some((30, 12))] {
+        let columns = if resized.is_some() { 60 } else { 30 };
+        let rows = answered_natively(&Window::new(columns, 12), &answer, resized);
+
+        assert!(rows.len() > 2, "{rows:#?}");
+        for row in &rows {
+            assert!(row.starts_with("│ "), "{row:?} lost the quote bar");
+        }
+    }
+}
+
+#[test]
+fn a_native_wrapped_alert_keeps_its_bar_on_every_row() {
+    let answer = format!("> [!NOTE]\n> a body {LONG_ITEM}\n");
+    for resized in [None, Some((30, 12))] {
+        let columns = if resized.is_some() { 60 } else { 30 };
+        let rows = answered_natively(&Window::new(columns, 12), &answer, resized);
+
+        assert!(rows.len() > 3, "{rows:#?}");
+        assert_eq!(rows.first().map(String::as_str), Some("▎ ◆ Note"));
+        for row in &rows {
+            assert!(row.starts_with("▎ "), "{row:?} lost the alert bar");
+        }
+    }
+}
+
+#[test]
+fn a_native_answer_cut_anywhere_draws_the_alert_the_whole_answer_draws() {
+    let answer = "> [!WARNING]\n> a body long enough that it has to wrap onto another row\n\n> [!tip]\n> more\n";
+    let whole = kept_natively(40, Glyphs::Unicode, &[answer]);
+    for row in ["▎ ▲ Warning", "▎ ✓ Tip", "▎ more"] {
+        assert!(
+            whole.iter().any(|kept| kept == row),
+            "{row:?} is not kept: {whole:#?}"
+        );
+    }
+    assert!(!whole.iter().any(|row| row.contains("[!")), "{whole:#?}");
+
+    for cut in 1..answer.len() {
+        let rows = kept_natively(40, Glyphs::Unicode, &[&answer[..cut], &answer[cut..]]);
+        assert_eq!(rows, whole, "cut at {cut} of {answer:?}");
+    }
+}
+
+#[test]
+fn a_native_footnote_is_drawn_as_its_number_in_both_glyph_sets() {
+    // The rows kept natively leave out the blank one between the two.
+    let answer = "A claim[^1] here.\n\n[^1]: the note\n";
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &[answer]),
+        ["A claim¹ here.", "¹ the note"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Ascii, &[answer]),
+        ["A claim[1] here.", "[1] the note"]
+    );
+}
+
+#[test]
+fn a_native_key_and_sub_and_superscript_are_drawn_without_their_tags() {
+    let answer = "Press <kbd>Ctrl</kbd> for H<sub>2</sub>O and x<sup>2</sup>.\n";
+    assert_eq!(
+        kept_natively(60, Glyphs::Unicode, &[answer]),
+        ["Press Ctrl for H₂O and x²."]
+    );
+    assert_eq!(
+        kept_natively(60, Glyphs::Ascii, &[answer]),
+        ["Press [Ctrl] for H₂O and x²."]
+    );
+}
+
+#[test]
+fn a_native_line_break_tag_breaks_the_row_and_a_quote_keeps_its_bar_after_it() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["one<br>two\n"]),
+        ["one", "two"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["> one<br/>two\n"]),
+        ["│ one", "│ two"]
+    );
+}
+
+#[test]
+fn a_native_details_block_draws_its_summary_behind_a_mark_and_its_body_two_columns_in() {
+    let answer = "<details>\n<summary>Why it is</summary>\nthe body\n</details>\nafter\n";
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &[answer]),
+        ["▸ Why it is", "  the body", "after"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Ascii, &[answer]),
+        ["Details: Why it is", "  the body", "after"]
+    );
+}
+
+#[test]
+fn a_native_answer_cut_anywhere_draws_the_footnotes_and_tags_the_whole_answer_draws() {
+    let answer = "A claim[^1] with <kbd>Ctrl</kbd>, H<sub>2</sub>O<br>and x<sup>2</sup>.\n\n\
+                  <details><summary>Why</summary>\nthe body\n</details>\n\n[^1]: the note\n";
+    for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+        let whole = kept_natively(40, glyphs, &[answer]);
+        assert!(
+            !whole
+                .iter()
+                .any(|row| row.contains('<') || row.contains("[^")),
+            "{glyphs:?} drew markup: {whole:#?}"
+        );
+
+        for cut in (1..answer.len()).filter(|cut| answer.is_char_boundary(*cut)) {
+            let rows = kept_natively(40, glyphs, &[&answer[..cut], &answer[cut..]]);
+            assert_eq!(rows, whole, "{glyphs:?} cut at {cut} of {answer:?}");
+        }
+    }
+}
+
+#[test]
+fn a_native_hostile_reference_angle_or_www_address_writes_no_escape_nor_a_picture_cell() {
+    for answer in [
+        "[a]: https://x.test/\u{1b}]0;t\u{7}\nsee [a] and [a\u{1b}]0;t\u{7}][a]\n",
+        "<https://x.test/\u{1b}]8;;https://evil.invalid\u{1b}\\> and <a\u{1b}]0;t\u{7}@b.test>\n",
+        "www.x.test/\u{1b}]0;t\u{7} and www.\u{1b}_Gi=1;AAAA\u{1b}\\x.test and www.y.test\u{8}\u{85}\n",
+        "[a\u{1b}]0;t\u{7}]: https://x.test/a\nsee [a\u{1b}]0;t\u{7}] and [w\u{8}][a\u{1b}]0;t\u{7}]\n",
+        concat!(
+            "[\u{10eeee}\u{305}x]: https://x.test\n",
+            "see [words][\u{10eeee}\u{305}x]\n",
+        ),
+    ] {
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            let window = Window::new(64, 12);
+            let mut render = native(&window);
+            render.images(crate::terminal::graphics::Capability::Graphics {
+                protocol: crate::terminal::graphics::Protocol::Kitty,
+                cell: crate::terminal::graphics::Cell {
+                    width: 9,
+                    height: 18,
+                },
+            });
+            render.draws(glyphs);
+            render.wears(colourful().addressing(true));
+            stands(&mut render);
+            render.stream(answer).unwrap();
+            render.settle().unwrap();
+            render.seal().unwrap();
+
+            // Each hyperlink sequence is taken out first: it may hold
+            // printable ASCII and nothing that ends it early.
+            let written = window.written();
+            let mut rest = written.as_str();
+            let mut kept = String::new();
+            while let Some(at) = rest.find("\u{1b}]8;") {
+                kept.push_str(&rest[..at]);
+                let after = &rest[at + 4..];
+                let end = after.find("\u{1b}\\").unwrap_or(after.len());
+                assert!(
+                    after[..end].bytes().all(|byte| byte.is_ascii_graphic()),
+                    "a link sequence carried {:?} for {answer:?}",
+                    &after[..end]
+                );
+                rest = &after[(end + 2).min(after.len())..];
+            }
+            kept.push_str(rest);
+
+            for hostile in [
+                "\u{1b}]", "\u{1b}P", "\u{1b}_", "\u{7}", "\u{8}", "\u{85}", "\u{9c}",
+            ] {
+                assert!(
+                    !kept.contains(hostile),
+                    "{hostile:?} reached the terminal for {answer:?} with {glyphs:?}"
+                );
+            }
+            assert!(
+                !kept.contains('\u{10eeee}'),
+                "a picture cell was placed for {answer:?} with {glyphs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_hostile_forge_address_worded_link_or_image_writes_no_escape() {
+    for answer in [
+        "https://github.com/augments-labs/crucible-code/pull/1\u{1b}]0;t\u{7} and https://github.com/o/r/commit/abcdef1\u{9b}31m\n",
+        "[fix\u{1b}]0;t\u{7}](https://github.com/o/r/pull/12) and [x](https://github.com/o/r/pull/12\u{85})\n",
+        "[guide](https://example.com/\u{1b}]8;;https://evil.invalid\u{1b}\\/a/b) and [g](https://example.com/\u{202e}\u{200b}x/y/z)\n",
+        "![alt\u{1b}]0;t\u{7}](out/\u{1b}_Gi=1;AAAA\u{1b}\\shot.png) and ![a](https://x.test/\u{202e}gnp.exe\u{9c})\n",
+        "[write](mailto:a\u{1b}]0;t\u{7}@b.test) and [w](mailto:a@b.test\u{8}\u{9b}2J)\n",
+        "| a |\n|---|\n| [g](https://example.com/\u{1b}]0;t\u{7}/x) https://github.com/o/r/pull/3\u{85} |\n",
+    ] {
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            let window = Window::new(64, 12);
+            let mut render = native(&window);
+            render.draws(glyphs);
+            render.wears(colourful().addressing(true));
+            render.counts(Some(crate::Forge::new(
+                "https://github.com",
+                "augments-labs/crucible-code",
+                "/issues/",
+            )));
+            stands(&mut render);
+            render.stream(answer).unwrap();
+            render.settle().unwrap();
+            render.seal().unwrap();
+
+            // Each hyperlink sequence is taken out first: it may hold
+            // printable ASCII and nothing that ends it early.
+            let written = window.written();
+            let mut rest = written.as_str();
+            let mut kept = String::new();
+            while let Some(at) = rest.find("\u{1b}]8;") {
+                kept.push_str(&rest[..at]);
+                let after = &rest[at + 4..];
+                let end = after.find("\u{1b}\\").unwrap_or(after.len());
+                assert!(
+                    after[..end].bytes().all(|byte| byte.is_ascii_graphic()),
+                    "a link sequence carried {:?} for {answer:?}",
+                    &after[..end]
+                );
+                rest = &after[(end + 2).min(after.len())..];
+            }
+            kept.push_str(rest);
+
+            for hostile in [
+                "\u{1b}]",
+                "\u{1b}P",
+                "\u{1b}_",
+                "\u{1b}[31",
+                "\u{1b}[2J",
+                "\u{7}",
+                "\u{8}",
+                "\u{85}",
+                "\u{9b}",
+                "\u{9c}",
+                "\u{202e}",
+                "\u{200b}",
+            ] {
+                assert!(
+                    !kept.contains(hostile),
+                    "{hostile:?} reached the terminal for {answer:?} with {glyphs:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_native_run_with_no_colour_in_it_keeps_every_link_and_image_as_the_model_wrote_it() {
+    let three = "https://github.com/augments-labs/crucible-code/pull/1324 \
+                 [the guide](https://example.com/docs/guide/intro) ![shot](out/shot.png)";
+    let window = Window::new(200, 12);
+    let mut render = native(&window);
+    render.counts(Some(crate::Forge::new(
+        "https://github.com",
+        "augments-labs/crucible-code",
+        "/issues/",
+    )));
+    stands(&mut render);
+    render.stream(three).unwrap();
+    render.settle().unwrap();
+    render.seal().unwrap();
+
+    let rows: Vec<String> = window
+        .all()
+        .into_iter()
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    assert!(rows.iter().any(|row| row == three), "{rows:#?}");
+    for shown in ["#1324", "(example.com", "[image"] {
+        assert!(!rows.iter().any(|row| row.contains(shown)), "{rows:#?}");
+    }
+}
+
+/// How many columns of blank stand in front of `row`'s first word.
+fn indent_of(row: &str) -> usize {
+    row.len() - row.trim_start().len()
+}
+
+/// The rows `answer` comes to natively, drawn at thirty columns, once as
+/// written there and once after a window of sixty narrowed to it.
+fn at_thirty_and_narrowed(glyphs: Glyphs, answer: &str) -> [Vec<String>; 2] {
+    [None, Some((30, 12))].map(|resized| {
+        let columns = if resized.is_some() { 60 } else { 30 };
+        answered_natively_in(&Window::new(columns, 12), glyphs, answer, resized)
+    })
+}
+
+#[test]
+fn a_native_wrapped_task_hangs_under_its_words() {
+    for (marker, first) in [("- [ ]", "□ a task"), ("- [x]", "✓ a task")] {
+        let answer = format!("{marker} a task {LONG_ITEM}\n");
+        for rows in at_thirty_and_narrowed(Glyphs::Unicode, &answer) {
+            assert!(rows.len() > 2, "{rows:#?}");
+            assert!(
+                rows.first().is_some_and(|row| row.starts_with(first)),
+                "{rows:#?}"
+            );
+            for row in rows.iter().skip(1) {
+                assert_eq!(indent_of(row), 2, "{row:?} does not hang under the words");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_native_wrapped_nested_item_hangs_under_its_words_not_its_parents() {
+    let answer = format!("- an outer item\n  - a nested item {LONG_ITEM}\n");
+    for rows in at_thirty_and_narrowed(Glyphs::Unicode, &answer) {
+        assert_eq!(rows.first().map(String::as_str), Some("• an outer item"));
+        assert!(
+            rows.get(1)
+                .is_some_and(|row| row.starts_with("  • a nested item")),
+            "{rows:#?}"
+        );
+        for row in rows.iter().skip(2) {
+            assert_eq!(indent_of(row), 4, "{row:?} does not hang under the words");
+        }
+    }
+}
+
+#[test]
+fn a_native_wrapped_item_hangs_under_its_words_in_ascii_too() {
+    let answer = format!("- a bullet item {LONG_ITEM}\n");
+    for rows in at_thirty_and_narrowed(Glyphs::Ascii, &answer) {
+        assert!(rows.len() > 2, "{rows:#?}");
+        assert!(
+            rows.first()
+                .is_some_and(|row| row.starts_with("- a bullet")),
+            "{rows:#?}"
+        );
+        for row in rows.iter().skip(1) {
+            assert_eq!(indent_of(row), 2, "{row:?} does not hang under the words");
+        }
+    }
+}
+
+#[test]
+fn a_native_wrapped_quote_keeps_its_bar_in_ascii_too() {
+    let answer = format!("> a quote {LONG_ITEM}\n");
+    for rows in at_thirty_and_narrowed(Glyphs::Ascii, &answer) {
+        assert!(rows.len() > 2, "{rows:#?}");
+        for row in &rows {
+            assert!(row.starts_with("| "), "{row:?} lost the quote bar");
+        }
+    }
+}
+
+#[test]
+fn a_native_held_block_shows_one_status_row_and_none_of_its_source() {
+    let window = Window::new(64, 12);
+    let mut render = native(&window);
+    render.wears(colourful());
+    stands(&mut render);
+    render.stream("before\n\n$$\nx^2 + y^2\n").unwrap();
+
+    let rows = window.all();
+    let status: Vec<&String> = rows
+        .iter()
+        .filter(|row| row.contains("drawing a"))
+        .collect();
+    assert_eq!(
+        status.iter().map(|row| row.trim_end()).collect::<Vec<_>>(),
+        ["◇ drawing a formula · 2 lines so far"],
+        "{rows:#?}"
+    );
+    assert!(!rows.iter().any(|row| row.contains("x^2")), "{rows:#?}");
+
+    render.stream("$$\nafter\n").unwrap();
+    render.settle().unwrap();
+    stands(&mut render);
+    render.seal().unwrap();
+
+    let rows = window.all();
+    assert!(
+        !rows.iter().any(|row| row.contains("drawing a")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("x^2 + y^2")),
+        "{rows:#?}"
+    );
+}
+
+// A fenced block in its frame. Copying a wrapped code row is the fullscreen
+// selection's to answer; in native mode the terminal's own selection and copy
+// take whatever is on screen.
+
+/// A line of code that cannot fit thirty columns beside its gutter.
+const CODE_LINE: &str = "let total = first_value + second_value + third_value + fourth_value;";
+
+/// The rows `answer` comes to natively in `glyphs`: once as written in a
+/// window `columns` wide, and once as written in a window of eleven hundred
+/// columns and then narrowed to `columns`, which must come to the same rows.
+fn fenced_natively(glyphs: Glyphs, columns: usize, answer: &str) -> [Vec<String>; 2] {
+    [None, Some((columns, 40))].map(|resized| {
+        let width = if resized.is_some() { 1100 } else { columns };
+        answered_natively_in(&Window::new(width, 40), glyphs, answer, resized)
+            .into_iter()
+            .map(|row| row.trim_end().to_owned())
+            .collect()
+    })
+}
+
+#[test]
+fn a_native_fence_is_drawn_in_a_frame_naming_its_language() {
+    for rows in fenced_natively(Glyphs::Unicode, 64, "```rust\nlet x = 1;\n```\n") {
+        assert_eq!(rows, ["┌─ rust", "│ let x = 1;", "└─"]);
+    }
+}
+
+#[test]
+fn a_native_fence_is_drawn_in_the_ascii_frame_too() {
+    for rows in fenced_natively(Glyphs::Ascii, 64, "```rust\nlet x = 1;\n```\n") {
+        assert_eq!(rows, ["+- rust", "| let x = 1;", "+-"]);
+    }
+}
+
+#[test]
+fn a_native_fence_naming_no_language_is_a_frame_with_no_label() {
+    for rows in fenced_natively(Glyphs::Unicode, 64, "```\nplain text\n```\n") {
+        assert_eq!(rows, ["┌─", "│ plain text", "└─"]);
+    }
+}
+
+#[test]
+fn a_native_empty_fence_is_its_frame_and_no_refusal() {
+    for rows in fenced_natively(Glyphs::Unicode, 64, "```rust\n```\n") {
+        assert_eq!(rows, ["┌─ rust", "└─"]);
+    }
+}
+
+#[test]
+fn a_native_blank_line_of_code_keeps_its_place_in_the_frame() {
+    for rows in fenced_natively(Glyphs::Unicode, 64, "```\none\n\ntwo\n```\n") {
+        assert_eq!(rows, ["┌─", "│ one", "│", "│ two", "└─"]);
+    }
+}
+
+#[test]
+fn a_native_fence_label_longer_than_a_label_may_be_is_cut_short() {
+    let long = "x".repeat(200);
+    for rows in fenced_natively(Glyphs::Unicode, 64, &format!("```{long}\ncode\n```\n")) {
+        let top = rows.first().expect("a frame");
+        assert!(top.starts_with("┌─ xxx"), "{top:?}");
+        assert!(top.ends_with('…'), "{top:?}");
+        assert!(crate::width::columns(top) < 64, "{top:?}");
+    }
+}
+
+#[test]
+fn a_native_held_block_that_fits_its_cap_carries_no_refusal() {
+    for rows in fenced_natively(
+        Glyphs::Unicode,
+        64,
+        "```mermaid\ngraph TD\n  A --> B\n```\n",
+    ) {
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.contains("longer than this can hold")),
+            "{rows:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_native_wrapped_code_row_marks_itself_with_the_glyph_of_its_set() {
+    let answer = format!("```\n{CODE_LINE}\n```\n");
+    for rows in fenced_natively(Glyphs::Unicode, 30, &answer) {
+        assert!(rows.iter().any(|row| row.starts_with("┆ ")), "{rows:#?}");
+    }
+    for rows in fenced_natively(Glyphs::Ascii, 30, &answer) {
+        assert!(rows.iter().any(|row| row.starts_with(": ")), "{rows:#?}");
+        assert!(!rows.iter().any(|row| row.contains(['┌', '│', '└', '┆'])));
+    }
+}
+
+#[test]
+fn a_native_wrapped_code_row_is_marked_as_a_continuation() {
+    for (glyphs, side, again) in [(Glyphs::Unicode, "│ ", "┆ "), (Glyphs::Ascii, "| ", ": ")] {
+        for rows in fenced_natively(glyphs, 30, &format!("```rust\n{CODE_LINE}\n```\n")) {
+            let code: Vec<&str> = rows
+                .iter()
+                .filter_map(|row| row.strip_prefix(side).or_else(|| row.strip_prefix(again)))
+                .collect();
+            assert!(code.len() > 2, "{rows:#?}");
+            assert!(
+                rows.iter()
+                    .skip(2)
+                    .take(code.len() - 1)
+                    .all(|row| row.starts_with(again)),
+                "{rows:#?}"
+            );
+            assert_eq!(code.concat(), CODE_LINE, "{rows:#?}");
+            for row in &rows {
+                assert!(crate::width::columns(row) <= 30, "{row:?} is too wide");
+            }
+        }
+    }
+}
+
+/// A fence named `mermaid` holding more than the reader will hold back.
+fn mermaid_past_its_cap() -> String {
+    let line = format!("A{} --> B", "a".repeat(990));
+    let mut answer = String::from("```mermaid\n");
+    for _ in 0..20 {
+        answer.push_str(&line);
+        answer.push('\n');
+    }
+    answer.push_str("```\n");
+    answer
+}
+
+#[test]
+fn a_native_held_block_past_its_cap_is_drawn_as_written_with_its_refusal_in_the_label() {
+    for (glyphs, top, bottom) in [
+        (
+            Glyphs::Unicode,
+            "┌─ mermaid · longer than this can hold · shown as written",
+            "└─",
+        ),
+        (
+            Glyphs::Ascii,
+            "+- mermaid - longer than this can hold - shown as written",
+            "+-",
+        ),
+    ] {
+        let rows = answered_natively_in(
+            &Window::new(1100, 40),
+            glyphs,
+            &mermaid_past_its_cap(),
+            None,
+        );
+        let rows: Vec<&str> = rows.iter().map(|row| row.trim_end()).collect();
+        assert_eq!(rows.first(), Some(&top), "{rows:#?}");
+        assert_eq!(rows.last(), Some(&bottom), "{rows:#?}");
+        assert_eq!(rows.iter().filter(|row| row.len() > 990).count(), 20);
+    }
+}
+
+#[test]
+fn a_native_hostile_fence_label_reaches_the_terminal_as_nothing_but_its_name() {
+    // An escape that opens a device control string or an application command
+    // is dropped with its introducer only; what follows it is inert text.
+    for (label, name) in [
+        ("\u{1b}]0;a title it chose\u{7}rust", "rust"),
+        ("\u{1b}]8;;https://example.invalid\u{1b}\\rust", "rust"),
+        ("ru\u{7}st\u{8}", "rust"),
+        ("ru\u{85}st", "rust"),
+        ("\u{1b}P1$r\u{1b}\\rust", "1$rrust"),
+        ("\u{1b}_Gi=1;AAAA\u{1b}\\rust", "Gi=1;AAAArust"),
+        ("\u{10eeee}\u{305}\u{305}rust", "rust"),
+        ("\u{2066}rust\u{2069}", "rust"),
+        ("\u{202e}tsur\u{202c}", "tsur"),
+    ] {
+        let window = Window::new(64, 12);
+        let rows = answered_natively(&window, &format!("```{label}\ncode\n```\n"), None);
+        assert_eq!(
+            rows.iter().map(|row| row.trim_end()).collect::<Vec<_>>(),
+            [format!("┌─ {name}"), "│ code".to_owned(), "└─".to_owned()],
+            "for {label:?}"
+        );
+
+        let written = window.written();
+        for hostile in ["\u{1b}]", "\u{1b}P", "\u{1b}_", "\u{7}", "\u{8}", "\u{85}"] {
+            assert!(
+                !written.contains(hostile),
+                "{hostile:?} reached the terminal for {label:?}"
+            );
+        }
+        for hostile in ['\u{2066}', '\u{2069}', '\u{202e}', '\u{202c}', '\u{10eeee}'] {
+            assert!(
+                !written.contains(hostile),
+                "{hostile:?} reached the terminal for {label:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_hostile_tag_key_or_footnote_label_writes_no_escape_nor_a_tag_or_label_a_picture_cell() {
+    for answer in [
+        "<kbd\u{1b}]0;a title\u{7}>K</kbd> and <details \u{1b}_Gi=1;AAAA\u{1b}\\>\n",
+        "<kbd>&amp; \u{1b}]8;;https://example.invalid\u{1b}\\ \u{1b}_Gi=1;AAAA\u{1b}\\</kbd>\n",
+        "a[^\u{1b}]0;t\u{7}] and [^\u{1b}_Gi=1;AAAA\u{1b}\\]\n\n[^\u{1b}P1$r\u{1b}\\]: a note\n",
+        "H<sub>\u{1b}]0;t\u{7}</sub>O and x<sup>\u{8}2\u{85}</sup>\n",
+        concat!(
+            "<kbd \u{10eeee}\u{305}>K</kbd> a[^\u{10eeee}\u{305}x] H<sub \u{10eeee}\u{305}>2</sub>",
+            " <details \u{10eeee}\u{305}>\n\n[^\u{10eeee}\u{305}x]: n\n",
+        ),
+    ] {
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            let window = Window::new(64, 12);
+            let mut render = native(&window);
+            render.images(crate::terminal::graphics::Capability::Graphics {
+                protocol: crate::terminal::graphics::Protocol::Kitty,
+                cell: crate::terminal::graphics::Cell {
+                    width: 9,
+                    height: 18,
+                },
+            });
+            render.draws(glyphs);
+            render.wears(colourful());
+            stands(&mut render);
+            render.stream(answer).unwrap();
+            render.settle().unwrap();
+            render.seal().unwrap();
+
+            let written = window.written();
+            for hostile in ["\u{1b}]", "\u{1b}P", "\u{1b}_", "\u{7}", "\u{8}", "\u{85}"] {
+                assert!(
+                    !written.contains(hostile),
+                    "{hostile:?} reached the terminal for {answer:?} with {glyphs:?}"
+                );
+            }
+            assert!(
+                !written.contains('\u{10eeee}'),
+                "a picture cell was placed for {answer:?} with {glyphs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_entity_inside_a_key_is_drawn_as_written() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["<kbd>&amp; &lt;</kbd>\n"]),
+        ["&amp; &lt;"]
+    );
+}
+
+#[test]
+fn a_native_session_lists_the_drawn_blocks_newest_first_each_with_its_written_source() {
+    let table = "| name | job |\n|---|---|\n| alpha | first |\n| beta | second |\n";
+    let math = "$$\nx^2 + y^2\n$$\n";
+    let window = Window::new(60, 20);
+    let mut render = native(&window);
+    render.wears(colourful());
+    stands(&mut render);
+    render
+        .stream(&format!("before\n\n{table}\nbetween\n\n{math}\nafter\n"))
+        .unwrap();
+    render.settle().unwrap();
+    render.seal().unwrap();
+
+    let listed: Vec<(&str, &str)> = render
+        .sources()
+        .map(|source| (source.word, source.text))
+        .collect();
+    assert_eq!(listed, [("math", math), ("table", table)]);
+
+    let bound = render.sourced();
+    assert!(bound > 0);
+    assert!(render.sources().all(|source| source.line < bound));
+}
+
+#[test]
+fn a_native_session_of_prose_and_a_rule_lists_no_source_and_bounds_nothing() {
+    let window = Window::new(60, 20);
+    let mut render = native(&window);
+    stands(&mut render);
+    render
+        .stream("just prose\n\n---\n\nand a rule above it\n")
+        .unwrap();
+    render.settle().unwrap();
+    render.seal().unwrap();
+
+    assert_eq!(render.sources().count(), 0);
+    assert_eq!(render.sourced(), 0);
+}
+
+#[test]
+fn a_native_lone_marker_is_an_underline() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["Title\n=\n"]),
+        ["Title", "━━━━━"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["Sub\n-\n"]),
+        ["Sub", "───"]
+    );
+}
+
+#[test]
+fn native_atx_and_setext_headings_of_one_level_look_alike_and_levels_four_to_six_look_like_three() {
+    let atx = kept_natively(40, Glyphs::Unicode, &["# One\n\n## Two\n\n### Three\n"]);
+    let setext = kept_natively(40, Glyphs::Unicode, &["One\n===\n\nTwo\n---\n\nThree\n"]);
+    assert_eq!(atx, ["One", "━━━", "Two", "───", "Three"]);
+    assert_eq!(
+        setext.iter().take(4).collect::<Vec<_>>(),
+        atx.iter().take(4).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        kept_natively(
+            40,
+            Glyphs::Unicode,
+            &["#### Four\n\n##### Five\n\n###### Six\n"]
+        ),
+        ["Four", "Five", "Six"]
+    );
+}
+
+#[test]
+fn a_native_line_of_cells_over_a_delimiter_row_is_still_a_table_and_not_a_heading() {
+    let rows = kept_natively(40, Glyphs::Unicode, &["a | b\n--|--\n1 | 2\n"]);
+    assert!(rows.iter().any(|row| row.contains('│')), "{rows:#?}");
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.contains('─') && !row.contains('┼')),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_native_dashed_row_under_a_line_that_was_no_table_header_underlines_it() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["one cell\n---\n"]),
+        ["one cell", "────────"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["a | b\n---\n1 | 2\n"]),
+        ["a | b", "─────", "1 | 2"]
+    );
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["one cell\n:-:\n"]),
+        ["one cell", ":-:"]
+    );
+}
+
+#[test]
+fn a_native_underline_makes_only_the_last_line_of_a_paragraph_the_heading() {
+    assert_eq!(
+        kept_natively(40, Glyphs::Unicode, &["first line\nsecond line\n===\n"]),
+        ["first line", "second line", "━━━━━━━━━━━"]
+    );
+}
+
+#[test]
+fn a_native_details_body_wider_than_the_window_is_two_columns_in_on_every_row() {
+    let wide = format!("<details><summary>Why</summary>\n{LONG_ITEM}\n</details>\nafter\n");
+    let broken =
+        format!("<details><summary>Why</summary>\nthe body<br>{LONG_ITEM}\n</details>\nafter\n");
+    for answer in [wide, broken] {
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            for rows in at_thirty_and_narrowed(glyphs, &answer) {
+                let body = rows
+                    .get(1..rows.len().saturating_sub(1))
+                    .unwrap_or_default();
+                assert!(body.len() > 2, "{glyphs:?} drew {rows:#?}");
+                for row in body {
+                    assert_eq!(indent_of(row), 2, "{glyphs:?} drew {row:?} in {rows:#?}");
+                }
+                assert_eq!(rows.last().map(String::as_str), Some("after"), "{rows:#?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_native_closing_details_tag_after_a_bare_table_is_no_row_of_it_whole_or_cut() {
+    let answer = "<details>\n<summary>S</summary>\n\na | b\n--|--\n1 | 2\n</details>\nafter\n";
+    for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+        let whole = kept_natively(40, glyphs, &[answer]);
+        assert!(
+            whole.iter().all(|row| !row.contains("details")),
+            "{glyphs:?} drew {whole:#?}"
+        );
+        assert!(
+            whole.iter().any(|row| row.contains('2')),
+            "{glyphs:?} drew {whole:#?}"
+        );
+        assert_eq!(
+            whole.last().map(String::as_str),
+            Some("after"),
+            "{whole:#?}"
+        );
+
+        for cut in (1..answer.len()).filter(|cut| answer.is_char_boundary(*cut)) {
+            let rows = kept_natively(40, glyphs, &[&answer[..cut], &answer[cut..]]);
+            assert_eq!(rows, whole, "{glyphs:?} cut at {cut} of {answer:?}");
+        }
+    }
+}
+
+#[test]
+fn native_a_line_written_over_the_box_past_the_rows_the_window_draws_leaves_the_cursor_in_the_box()
+{
+    // The turn's row and four over the box, on a window with room for three
+    // over it: the note being written is not drawn, so the cursor stays in
+    // the box.
+    let window = Window::new(40, 6);
+    let mut render = native(&window);
+    let (rows, caret) = boxed();
+    let prompt = PromptRows::new(&rows, caret, None)
+        .unwrap()
+        .writing_over(Some(Caret { row: 3, column: 8 }));
+    let over = [
+        row("Which?"),
+        row("  1. this"),
+        row("  2. that"),
+        row("Note: hi"),
+    ];
+    render
+        .replace_running(prompt, &[row("* thinking")], &over, Palette::plain())
+        .unwrap();
+
+    let screen = window.screen();
+    assert!(
+        !screen.iter().any(|shown| shown == "Note: hi"),
+        "the note is drawn: {screen:#?}"
+    );
+    let (at, column) = window.caret();
+    assert_eq!(
+        (screen.get(at).map(String::as_str), column),
+        (Some("| > typed"), 4),
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn native_a_line_written_on_the_first_row_the_window_does_not_draw_leaves_the_cursor_in_the_box() {
+    // The turn's row and three over the box, on a window with room for three:
+    // the note is the first row past those drawn, so the cursor stays in the
+    // box rather than on the row the box begins on.
+    let window = Window::new(40, 6);
+    let mut render = native(&window);
+    let (rows, caret) = boxed();
+    let prompt = PromptRows::new(&rows, caret, None)
+        .unwrap()
+        .writing_over(Some(Caret { row: 2, column: 8 }));
+    let over = [row("Which?"), row("  1. this"), row("Note: hi")];
+    render
+        .replace_running(prompt, &[row("* thinking")], &over, Palette::plain())
+        .unwrap();
+
+    let screen = window.screen();
+    assert!(
+        !screen.iter().any(|shown| shown == "Note: hi"),
+        "the note is drawn: {screen:#?}"
+    );
+    let (at, column) = window.caret();
+    assert_eq!(
+        (screen.get(at).map(String::as_str), column),
+        (Some("| > typed"), 4),
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn a_native_entity_is_drawn_as_the_character_it_names_and_a_backslash_break_draws_no_backslash() {
+    for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+        let rows = kept_natively(30, glyphs, &["a &amp; b &lt;c&gt; &#169; &#x41;\n"]);
+        assert!(rows.iter().any(|row| row == "a & b <c> © A"), "{rows:#?}");
+
+        let rows = kept_natively(30, glyphs, &["first line\\\nsecond line\n"]);
+        assert!(rows.iter().any(|row| row == "first line"), "{rows:#?}");
+        assert!(rows.iter().any(|row| row == "second line"), "{rows:#?}");
+        assert!(!rows.iter().any(|row| row.contains('\\')), "{rows:#?}");
+
+        let rows = kept_natively(30, glyphs, &["ends on it\\\n\nnext\n"]);
+        assert!(rows.iter().any(|row| row == "ends on it\\"), "{rows:#?}");
+    }
+}
+
+#[test]
+fn a_native_hostile_entity_writes_no_escape_nor_a_picture_cell_and_is_drawn_as_written() {
+    for answer in [
+        "&#27;[31mred&#27;[0m and &#27;]0;t&#7;\n",
+        "&#x1b; and &#x1B;]8;;https://evil.invalid&#x7;\n",
+        "&#x202E;gnirts and &#8238;\n",
+        "&#7; bell, &#0; nothing and &#x0; nothing\n",
+        "a &#x10EEEE; b and &#1109742; c\n",
+    ] {
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            let window = Window::new(64, 12);
+            let mut render = native(&window);
+            render.images(crate::terminal::graphics::Capability::Graphics {
+                protocol: crate::terminal::graphics::Protocol::Kitty,
+                cell: crate::terminal::graphics::Cell {
+                    width: 9,
+                    height: 18,
+                },
+            });
+            render.draws(glyphs);
+            stands(&mut render);
+            render.stream(answer).unwrap();
+            render.settle().unwrap();
+            render.seal().unwrap();
+
+            let written = window.written();
+            for hostile in [
+                "\u{1b}]",
+                "\u{1b}[31",
+                "\u{1b}P",
+                "\u{1b}_",
+                "\u{7}",
+                "\u{8}",
+                "\u{85}",
+                "\u{9c}",
+                "\u{202e}",
+                "\u{0}",
+            ] {
+                assert!(
+                    !written.contains(hostile),
+                    "{hostile:?} reached the terminal for {answer:?} with {glyphs:?}"
+                );
+            }
+            assert!(
+                !written.contains('\u{10eeee}'),
+                "a picture cell was placed for {answer:?} with {glyphs:?}"
+            );
+        }
+    }
+    let rows = kept_natively(
+        64,
+        Glyphs::Unicode,
+        &["&#27;[31mred and &#x1b; and &#x202E;gnirts and &#7; and &#0;\n"],
+    )
+    .join("\n");
+    for words in ["&#27;[31m", "&#x1b;", "&#x202E;", "&#7;", "&#0;"] {
+        assert!(rows.contains(words), "{rows:?} lost {words:?}");
+    }
+}
+
+#[test]
+fn a_native_struck_phrase_wears_the_strike_and_a_path_stays_as_written() {
+    for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+        let rows = kept_natively(80, glyphs, &["~one~ and ~/Projects and cd ~/a and ~/b\n"]);
+        assert!(
+            rows.iter()
+                .any(|row| row == "one and ~/Projects and cd ~/a and ~/b"),
+            "{glyphs:?}: {rows:#?}"
+        );
+
+        let rows = kept_natively(80, glyphs, &["between ~/a and ~/b\n"]);
+        assert!(
+            rows.iter().any(|row| row == "between ~/a and ~/b"),
+            "{glyphs:?}: {rows:#?}"
+        );
+
+        let window = Window::new(80, 12);
+        answered_natively_in(&window, glyphs, "~one~ and ~/Projects\n", None);
+        let worn = colourful().open(Slot::Struck);
+        let written = window.written();
+        assert!(
+            written.contains(&format!("{}one", worn.as_str())),
+            "{glyphs:?}: {written:?}"
+        );
+        assert!(
+            !written.contains(&format!("{}/Projects", worn.as_str())),
+            "{glyphs:?}: {written:?}"
+        );
+    }
+}
+
+#[test]
+fn a_native_run_under_three_markers_is_drawn_bold_and_italic_together() {
+    for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+        let window = Window::new(80, 12);
+        let rows = answered_natively_in(&window, glyphs, "a ***both*** b\n", None);
+        assert!(
+            rows.iter().any(|row| row.trim_end() == "a both b"),
+            "{glyphs:?}: {rows:#?}"
+        );
+        let written = window.written();
+        assert!(
+            written.contains("\u{1b}[1;3mboth"),
+            "{glyphs:?}: {written:?}"
+        );
+    }
+}
+
+#[test]
+fn a_native_held_phrase_is_told_of_in_the_foot_and_joins_the_scrollback_once_settled() {
+    for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+        let window = Window::new(64, 12);
+        let mut render = native(&window);
+        render.draws(glyphs);
+        render.wears(colourful());
+        stands(&mut render);
+        render.stream("look in ~/Projects").unwrap();
+
+        let rows = window.all();
+        assert!(
+            rows.iter().any(|row| row.trim_end() == "~/Projects"),
+            "{glyphs:?}: {rows:#?}"
+        );
+        assert!(
+            !window
+                .scrollback()
+                .iter()
+                .any(|row| row.contains("~/Projects")),
+            "{glyphs:?}: the held phrase reached the scrollback"
+        );
+
+        render.stream("\n\nnext\n").unwrap();
+        render.settle().unwrap();
+        stands(&mut render);
+        render.seal().unwrap();
+
+        let rows: Vec<String> = window
+            .all()
+            .into_iter()
+            .map(|row| row.trim_end().to_owned())
+            .collect();
+        assert!(
+            !rows.iter().any(|row| row == "~/Projects"),
+            "{glyphs:?}: {rows:#?}"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| *row == "look in ~/Projects")
+                .count(),
+            1,
+            "{glyphs:?}: {rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|row| row == "next"),
+            "{glyphs:?}: {rows:#?}"
+        );
+    }
+}
+
+// A fence drawn by the drawers the renderer was handed. The drawer and the
+// hostile fences are the full screen's, so both modes are held to one input.
+
+/// The rows `answer` comes to natively in `glyphs` in a window `columns`
+/// wide, with `drawers` handed to the renderer, and everything written.
+fn drawn_natively(
+    glyphs: Glyphs,
+    columns: usize,
+    answer: &str,
+    drawers: Option<crate::drawing::Drawers>,
+    resized: Option<usize>,
+) -> (Vec<String>, String) {
+    let window = Window::new(columns, 40);
+    let mut render = native(&window);
+    render.draws(glyphs);
+    render.wears(colourful().addressing(true));
+    if let Some(drawers) = drawers {
+        render.drawers(drawers);
+    }
+    stands(&mut render);
+    render.stream(answer).unwrap();
+    render.settle().unwrap();
+    stands(&mut render);
+    render.seal().unwrap();
+    if let Some(columns) = resized {
+        settles_at(&window, &mut render, columns, 40);
+    }
+    let (boxed, _) = boxed();
+    let boxed: Vec<String> = boxed.iter().map(Row::text).collect();
+    let rows = window
+        .all()
+        .into_iter()
+        .filter(|row| !row.trim().is_empty() && !boxed.contains(row))
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    (rows, window.written())
+}
+
+/// An answer with a change in a fence between two lines of prose.
+const CHANGE_FENCED: &str =
+    "Before.\n\n```diff\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-old\n+new\n```\n\nAfter.\n";
+
+#[test]
+fn a_native_fence_of_an_answer_is_drawn_by_the_drawer_the_renderer_was_handed() {
+    use super::super::tests::drawers::echoing;
+
+    for (glyphs, mark) in [(Glyphs::Unicode, "»"), (Glyphs::Ascii, ">")] {
+        let (rows, _) = drawn_natively(glyphs, 64, CHANGE_FENCED, Some(echoing()), None);
+        assert_eq!(
+            rows,
+            [
+                "Before.".to_owned(),
+                format!("{mark} --- a/x.rs"),
+                format!("{mark} +++ b/x.rs"),
+                format!("{mark} @@ -1 +1 @@"),
+                format!("{mark} -old"),
+                format!("{mark} +new"),
+                "After.".to_owned(),
+            ],
+            "{glyphs:?}"
+        );
+    }
+}
+
+#[test]
+fn a_native_drawn_fences_offer_of_a_key_stands_at_each_width_it_is_laid_out_for() {
+    use super::super::tests::drawers::offering;
+
+    // Ctrl+O lists the fence in this screen too, so the key is one that
+    // answers, in the window it was drawn in and in a narrower one.
+    for narrowed in [None, Some(40)] {
+        let (rows, _) = drawn_natively(
+            Glyphs::Unicode,
+            64,
+            CHANGE_FENCED,
+            Some(offering()),
+            narrowed,
+        );
+        assert_eq!(
+            rows,
+            ["Before.", "5 lines held · ctrl+o to expand", "After."],
+            "{narrowed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_native_renderer_handed_no_drawer_draws_a_fence_exactly_as_it_was_written() {
+    let (untold, written) = drawn_natively(Glyphs::Unicode, 64, CHANGE_FENCED, None, None);
+    assert_eq!(
+        untold,
+        [
+            "Before.",
+            "┌─ diff",
+            "│ --- a/x.rs",
+            "│ +++ b/x.rs",
+            "│ @@ -1 +1 @@",
+            "│ -old",
+            "│ +new",
+            "└─",
+            "After.",
+        ]
+    );
+
+    // Handed a registry with nothing in it, it writes the same bytes.
+    let empty = Some(crate::drawing::Drawers::default());
+    let (rows, same) = drawn_natively(Glyphs::Unicode, 64, CHANGE_FENCED, empty, None);
+    assert_eq!(rows, untold);
+    assert_eq!(same, written);
+}
+
+#[test]
+fn a_native_drawn_fence_narrowed_is_the_fence_a_window_that_narrow_draws() {
+    use super::super::tests::drawers::echoing;
+
+    let answer = "```diff\n+a line a good deal longer than the narrow window is wide\n```\n";
+    let (fresh, _) = drawn_natively(Glyphs::Unicode, 24, answer, Some(echoing()), None);
+    let (narrowed, _) = drawn_natively(Glyphs::Unicode, 70, answer, Some(echoing()), Some(24));
+
+    // The room is the window's less the column the rail is spared.
+    assert_eq!(fresh, ["» +a line a good deal lo"]);
+    assert_eq!(narrowed, fresh);
+}
+
+#[test]
+fn a_native_hostile_path_or_line_in_a_drawn_fence_writes_no_escape() {
+    use super::super::tests::drawers::{HOSTILE_FENCES, OBEYED, echoing};
+
+    for answer in HOSTILE_FENCES {
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            let (rows, written) = drawn_natively(glyphs, 64, answer, Some(echoing()), None);
+
+            // The drawer drew it, so what it was handed is what is on screen.
+            assert!(
+                rows.iter().any(|row| row.contains("@@ -1")),
+                "{answer:?} with {glyphs:?}: {rows:#?}"
+            );
+            assert!(
+                !rows
+                    .iter()
+                    .any(|row| row.contains("diff") || row.contains("patch")),
+                "{answer:?} with {glyphs:?}: {rows:#?}"
+            );
+            for hostile in OBEYED {
+                assert!(
+                    !written.contains(hostile),
+                    "{hostile:?} reached the terminal for {answer:?} with {glyphs:?}"
+                );
+            }
+        }
+    }
+}
+
+// Diagrams drawn as Kitty pictures, into a terminal's own buffer.
+
+mod pictures {
+    use super::*;
+    use crate::render::tests::pictures::{
+        DIAGRAM, FORMULA, Printed, commands, formula_picture, graphics_bytes, images, pictured_by,
+        pictured_in, placeholders, printed_bytes, printed_iterm2, printed_sixel, transmitted,
+    };
+    use crate::terminal::graphics;
+
+    /// A native renderer on `window` that draws pictures with `printed`,
+    /// with the box under it.
+    fn pictured(window: &Window, printed: Printed) -> Renderer<Window> {
+        let mut render = native(window);
+        pictured_by(&mut render, printed);
+        stands(&mut render);
+        render
+    }
+
+    /// An answer that is a diagram, and then enough lines to carry it into
+    /// the scrollback.
+    fn answered(render: &mut Renderer<Window>) {
+        render.stream(DIAGRAM).unwrap();
+        render.settle().unwrap();
+        for line in 0..12 {
+            render.commit(&format!("line {line}")).unwrap();
+        }
+        render.seal().unwrap();
+        stands(render);
+    }
+
+    #[test]
+    fn a_native_diagram_goes_into_the_scrollback_as_its_cells_and_is_sent_once() {
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        answered(&mut render);
+
+        let written = window.written();
+        let commands = commands(&written);
+        assert_eq!(transmitted(&commands), [(1, printed_bytes(0, 300))]);
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|command| command.starts_with("a=p"))
+                .collect::<Vec<_>>(),
+            [&"a=p,U=1,i=1,c=3,r=2,q=2"]
+        );
+        // Nothing a terminal keeps in its scrollback is ever taken back.
+        assert!(commands.iter().all(|command| !command.starts_with("a=d")));
+        assert!(written.contains(&placeholders(1, 0, 3)), "{written:?}");
+        assert!(written.contains(&placeholders(1, 1, 3)), "{written:?}");
+        let back = window.scrollback();
+        assert_eq!(
+            back.iter()
+                .filter(|row| row.contains("\u{10EEEE}\u{10EEEE}\u{10EEEE}"))
+                .count(),
+            2,
+            "{back:#?}"
+        );
+    }
+
+    #[test]
+    fn a_native_session_put_back_sends_each_kept_diagram_into_the_scrollback_as_its_picture() {
+        // What goes into the scrollback while a session is put back stays
+        // as it went, so a diagram the cache kept goes as its picture, read
+        // as it is drawn; one it did not keep goes as its text, drawn by no
+        // drawer.
+        let window = Window::new(40, 8);
+        let (printed, read) = Printed::kept(3, 2, 300);
+        let mut render = pictured(&window, printed);
+
+        render.resuming(true);
+        for _ in 0..3 {
+            answered(&mut render);
+        }
+        render.resuming(false);
+
+        assert_eq!(read.get(), 3, "one read a diagram");
+        let written = window.written();
+        assert_eq!(
+            transmitted(&commands(&written)),
+            [
+                (1, printed_bytes(0, 300)),
+                (2, printed_bytes(1, 300)),
+                (3, printed_bytes(2, 300))
+            ]
+        );
+        let back = window.scrollback();
+        assert_eq!(
+            back.iter()
+                .filter(|row| row.contains("\u{10EEEE}\u{10EEEE}\u{10EEEE}"))
+                .count(),
+            6,
+            "{back:#?}"
+        );
+
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        render.resuming(true);
+        answered(&mut render);
+        render.resuming(false);
+        let written = window.written();
+        assert!(commands(&written).is_empty(), "{written:?}");
+        assert!(window.scrollback().iter().any(|row| row.contains("graph")));
+    }
+
+    /// A formula answered and told out, and the formula it was told as.
+    fn formula_answered(render: &mut Renderer<Window>) -> crate::terminal::graphics::Formula {
+        render.stream(FORMULA).unwrap();
+        render.settle().unwrap();
+        let told = render.formulas();
+        assert_eq!(told.len(), 1, "{told:?}");
+        told.into_iter().next().expect("one formula")
+    }
+
+    /// Enough lines after the formula to carry it into the scrollback.
+    fn sealed(render: &mut Renderer<Window>) {
+        for line in 0..12 {
+            render.commit(&format!("line {line}")).unwrap();
+        }
+        render.seal().unwrap();
+        stands(render);
+    }
+
+    #[test]
+    fn a_native_formula_picture_that_comes_while_its_text_is_live_replaces_it() {
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        let formula = formula_answered(&mut render);
+        window.take();
+
+        render.formula_made(&formula, formula_picture()).unwrap();
+        sealed(&mut render);
+
+        let written = window.written();
+        assert_eq!(
+            transmitted(&commands(&written)),
+            [(1, printed_bytes(0, 300))]
+        );
+        let back = window.scrollback();
+        assert!(!back.iter().any(|row| row.contains("x^2")), "{back:#?}");
+        assert_eq!(
+            back.iter()
+                .filter(|row| row.contains("\u{10EEEE}\u{10EEEE}\u{10EEEE}"))
+                .count(),
+            2,
+            "{back:#?}"
+        );
+    }
+
+    #[test]
+    fn a_native_formula_picture_that_comes_after_the_seal_is_drawn_by_the_next_rewrite() {
+        // The text went into the scrollback, where it stays: the picture is
+        // kept with its block, and the next settled resize draws it.
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        let formula = formula_answered(&mut render);
+        sealed(&mut render);
+        window.take();
+
+        render.formula_made(&formula, formula_picture()).unwrap();
+        let after = window.take();
+        assert!(commands(&after).is_empty(), "{after:?}");
+        assert!(
+            window.scrollback().iter().any(|row| row.contains("x^2")),
+            "{:#?}",
+            window.scrollback()
+        );
+
+        // Made when it came, and encoded again for the new width.
+        settles_at(&window, &mut render, 100, 8);
+        let rewritten = window.take();
+        assert_eq!(
+            transmitted(&commands(&rewritten)),
+            [(2, printed_bytes(1, 300))]
+        );
+        assert!(rewritten.contains(&placeholders(2, 0, 3)), "{rewritten:?}");
+        assert!(rewritten.contains(&placeholders(2, 1, 3)), "{rewritten:?}");
+        assert!(!window.scrollback().iter().any(|row| row.contains("x^2")));
+    }
+
+    #[test]
+    fn a_native_formula_picture_that_comes_after_the_seal_is_drawn_by_a_new_theme() {
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::worn(3, 2, 300));
+        let formula = formula_answered(&mut render);
+        sealed(&mut render);
+        render.formula_made(&formula, formula_picture()).unwrap();
+        window.take();
+
+        // A new theme is worn by the rewrite that gives the scrollback
+        // back, as an image already there is: encoded over its ground.
+        let light = Palette::resolve(true, Theme::Light, None, &|name| {
+            (name == "COLORTERM").then(|| "truecolor".to_owned())
+        });
+        render.wears(light);
+        settles_at(&window, &mut render, 100, 8);
+        let rewritten = window.take();
+        let [ground, _, _] = light.identity().ground();
+        let sent = transmitted(&commands(&rewritten));
+        let [(id, bytes)] = sent.as_slice() else {
+            panic!("one picture sent: {sent:?}");
+        };
+        assert_eq!(*bytes, printed_bytes(ground, 300));
+        assert!(
+            rewritten.contains(&placeholders(*id, 0, 3)),
+            "{rewritten:?}"
+        );
+        assert!(!window.scrollback().iter().any(|row| row.contains("x^2")));
+    }
+
+    #[test]
+    fn a_native_repaint_sends_every_kept_picture_again_though_it_is_in_the_scrollback() {
+        // What the frame after a child had the terminal draws: the cells in
+        // the scrollback are still there, and the picture they stand for may
+        // not be.
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        answered(&mut render);
+        window.take();
+
+        render.repaint().unwrap();
+        let again = window.take();
+        assert_eq!(transmitted(&commands(&again)), [(1, printed_bytes(0, 300))]);
+        assert!(commands(&again).contains(&"a=p,U=1,i=1,c=3,r=2,q=2"));
+    }
+
+    #[test]
+    fn a_native_window_settled_at_a_new_width_gives_the_picture_back_placed_again() {
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        answered(&mut render);
+        window.take();
+
+        settles_at(&window, &mut render, 100, 8);
+        let after = window.take();
+        assert_eq!(transmitted(&commands(&after)), [(2, printed_bytes(1, 300))]);
+        assert!(after.contains(&placeholders(2, 0, 3)), "{after:?}");
+        assert!(after.contains(&placeholders(2, 1, 3)), "{after:?}");
+        assert!(
+            commands(&after)
+                .iter()
+                .all(|command| !command.starts_with("a=d"))
+        );
+    }
+
+    #[test]
+    fn a_native_window_settled_at_a_new_height_leaves_a_picture_where_it_was_placed() {
+        // The scrollback still holds the cells the picture was placed in,
+        // laid for the height the window had then: a native session never
+        // places what it sent again, so the picture keeps those cells.
+        let window = Window::new(40, 14);
+        let mut render = pictured(&window, Printed::new(3, 6, 300));
+        answered(&mut render);
+        let id = render.record.picture_ids().next().unwrap();
+        assert_eq!(render.record.payload(id).unwrap().cells(), (3, 6));
+        window.take();
+
+        settles_at(&window, &mut render, 40, 8);
+        let after = window.take();
+        let named = format!(",i={id},");
+        assert!(
+            commands(&after).iter().all(|command| {
+                let placed_again = command.starts_with("a=p") && command.contains(&named);
+                !(command.starts_with("a=d") || placed_again)
+            }),
+            "{after:?}"
+        );
+        assert_eq!(render.record.picture_ids().collect::<Vec<_>>(), [id]);
+        assert_eq!(render.record.payload(id).unwrap().cells(), (3, 6));
+        assert!(transmitted(&commands(&after)).is_empty(), "{after:?}");
+    }
+
+    /// The protocols whose images are written over cells held for them.
+    const WRITTEN_OVER: [graphics::Protocol; 2] =
+        [graphics::Protocol::Iterm2, graphics::Protocol::Sixel];
+
+    /// What is written for the `made`th picture [`Printed`] makes, three by
+    /// two cells of `bytes` bytes, in `protocol`.
+    fn image(protocol: graphics::Protocol, made: u8, bytes: usize) -> String {
+        match protocol {
+            graphics::Protocol::Sixel => String::from_utf8(printed_sixel(made, bytes)).unwrap(),
+            graphics::Protocol::Iterm2 | graphics::Protocol::Kitty => {
+                printed_iterm2(made, bytes, 3, 2)
+            }
+        }
+    }
+
+    /// A native renderer on `window` that draws `protocol`'s pictures with
+    /// `printed`, with the box under it.
+    fn pictured_as(
+        window: &Window,
+        protocol: graphics::Protocol,
+        printed: Printed,
+    ) -> Renderer<Window> {
+        let mut render = native(window);
+        pictured_in(&mut render, protocol, printed);
+        stands(&mut render);
+        render
+    }
+
+    /// Each image `written` holds, where it was written straight after the
+    /// rows held for it: the cursor kept, taken up the picture's two rows to
+    /// its first column, and put back after it.
+    fn over_its_rows(written: &str) -> Vec<String> {
+        images(written)
+            .into_iter()
+            .map(|(before, image)| {
+                let after = &written[before.len() + image.len()..];
+                assert!(
+                    before.ends_with("\r\n\x1b7\x1b[2A\x1b[1G") && after.starts_with("\x1b8"),
+                    "not written over its rows: {:?} {:.40?}",
+                    &before[before.len().saturating_sub(40)..],
+                    after
+                );
+                image.to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_native_iterm2_or_sixel_diagram_is_written_into_the_scrollback_once() {
+        for protocol in WRITTEN_OVER {
+            let window = Window::new(40, 8);
+            let mut render = pictured_as(&window, protocol, Printed::new(3, 2, 300));
+            render.stream(DIAGRAM).unwrap();
+            render.settle().unwrap();
+            stands(&mut render);
+            // Standing in the live region it is held blank, and not written.
+            let live = window.take();
+            assert!(images(&live).is_empty(), "{protocol:?}: {live:?}");
+
+            for line in 0..12 {
+                render.commit(&format!("line {line}")).unwrap();
+            }
+            render.seal().unwrap();
+            stands(&mut render);
+            let written = window.take();
+            assert_eq!(
+                over_its_rows(&written),
+                [image(protocol, 0, 300)],
+                "{protocol:?}"
+            );
+            assert!(!written.contains('\u{10EEEE}'), "{protocol:?}");
+            assert!(!written.contains("\x1b_G"), "{protocol:?}");
+
+            render.commit("one more").unwrap();
+            stands(&mut render);
+            assert!(images(&window.take()).is_empty(), "{protocol:?}");
+        }
+    }
+
+    #[test]
+    fn a_native_iterm2_or_sixel_picture_is_written_again_in_the_settled_rewrite() {
+        // Sixel's quantising is put off until the rewrite that gives the
+        // scrollback back at the new width, and then done.
+        for protocol in WRITTEN_OVER {
+            let window = Window::new(40, 8);
+            let mut render = pictured_as(&window, protocol, Printed::new(3, 2, 300));
+            answered(&mut render);
+            window.take();
+
+            settles_at(&window, &mut render, 100, 8);
+            let after = window.take();
+            assert_eq!(
+                over_its_rows(&after),
+                [image(protocol, 1, 300)],
+                "{protocol:?}"
+            );
+            assert_eq!(render.record.picture_ids().collect::<Vec<_>>(), [2]);
+        }
+    }
+
+    #[test]
+    fn a_native_theme_change_writes_the_iterm2_or_sixel_image_anew_in_the_settled_rewrite() {
+        // What is already in the scrollback keeps the colours it was written
+        // in; the rewrite that gives it back writes the image encoded anew,
+        // over the new theme's ground.
+        let dark = Palette::resolve(true, Theme::Dark, None, &|name| {
+            (name == "COLORTERM").then(|| "truecolor".to_owned())
+        });
+        let light = Palette::resolve(true, Theme::Light, None, &|name| {
+            (name == "COLORTERM").then(|| "truecolor".to_owned())
+        });
+        let [was, _, _] = dark.identity().ground();
+        let [now, _, _] = light.identity().ground();
+        assert_ne!(was, now);
+        for protocol in WRITTEN_OVER {
+            let window = Window::new(40, 8);
+            let mut render = pictured_as(&window, protocol, Printed::worn(3, 2, 300));
+            render.wears(dark);
+            answered(&mut render);
+            assert_eq!(
+                over_its_rows(&window.take()),
+                [image(protocol, was, 300)],
+                "{protocol:?}"
+            );
+
+            render.wears(light);
+            settles_at(&window, &mut render, 100, 8);
+            assert_eq!(
+                over_its_rows(&window.take()),
+                [image(protocol, now, 300)],
+                "{protocol:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_native_repaint_sends_no_iterm2_or_sixel_picture_the_kitty_way() {
+        // Only a Kitty picture is held by the terminal under a number, and
+        // only it is sent again: an image written over its rows is no
+        // command a terminal that confirmed another protocol could read.
+        for protocol in WRITTEN_OVER {
+            let window = Window::new(40, 8);
+            let mut render = pictured_as(&window, protocol, Printed::new(3, 2, 300));
+            answered(&mut render);
+            window.take();
+
+            render.repaint().unwrap();
+            let again = window.take();
+            assert!(!again.contains("\x1b_G"), "{protocol:?}: {again:?}");
+            assert!(!again.contains('\u{10EEEE}'), "{protocol:?}: {again:?}");
+        }
+    }
+
+    #[test]
+    fn a_native_session_writes_no_iterm2_or_sixel_image_without_colour_or_redirected() {
+        for protocol in WRITTEN_OVER {
+            for palette in [
+                Palette::resolve(false, Theme::Dark, None, &|_| None),
+                Palette::plain(),
+            ] {
+                let window = Window::new(40, 8);
+                let mut render = pictured_as(&window, protocol, Printed::new(3, 2, 300));
+                render.wears(palette);
+                answered(&mut render);
+                let written = window.written();
+                assert!(images(&written).is_empty(), "{protocol:?}: {written:?}");
+                assert!(written.contains("graph"), "{protocol:?}");
+            }
+
+            let window = Window::redirected(40, 8);
+            let mut render = native(&window);
+            pictured_in(&mut render, protocol, Printed::new(3, 2, 300));
+            render.stream(DIAGRAM).unwrap();
+            render.settle().unwrap();
+            drop(render);
+            let written = window.written();
+            assert!(images(&written).is_empty(), "{protocol:?}: {written:?}");
+            assert!(written.contains("graph"), "{protocol:?}");
+        }
+    }
+
+    #[test]
+    fn a_redirected_native_session_draws_its_diagram_as_text() {
+        let window = Window::redirected(40, 8);
+        let mut render = native(&window);
+        pictured_by(&mut render, Printed::new(3, 2, 300));
+        render.stream(DIAGRAM).unwrap();
+        render.settle().unwrap();
+        drop(render);
+
+        let written = window.written();
+        assert!(!written.contains("\x1b_G"), "{written:?}");
+        assert!(!written.contains('\u{10EEEE}'), "{written:?}");
+        assert!(written.contains("graph"), "{written:?}");
+    }
+
+    /// Draws the frames a session's input waits draw while a picture is
+    /// still going out, at most `most` of them, and gives back what each
+    /// wrote.
+    fn sent_out(window: &Window, render: &mut Renderer<Window>, most: usize) -> Vec<String> {
+        let mut frames = Vec::new();
+        for _ in 0..most {
+            if render.rests_in().is_none() {
+                break;
+            }
+            render.repose().unwrap();
+            frames.push(window.take());
+        }
+        frames
+    }
+
+    #[test]
+    fn a_native_picture_larger_than_a_frame_may_send_goes_out_over_the_native_frames_after_it() {
+        // The diagram stands in the region, under the box, and nothing after
+        // it changes a row: the frames after it are drawn for the picture.
+        let bytes = 200 * 1024;
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, bytes));
+        render.stream(DIAGRAM).unwrap();
+        render.settle().unwrap();
+        stands(&mut render);
+        let mut written = window.take();
+        assert_eq!(
+            render.rests_in(),
+            Some(Duration::ZERO),
+            "a picture still being sent did not wake the next wait"
+        );
+
+        for frame in sent_out(&window, &mut render, 64) {
+            assert!(
+                !commands(&frame).is_empty(),
+                "a native frame owed part of a picture sent none of it: {frame:.80?}"
+            );
+            written.push_str(&frame);
+        }
+        assert_eq!(render.rests_in(), None, "the picture was never sent whole");
+
+        for frame in written.split(frame::BEGIN_SYNC).skip(1) {
+            assert!(
+                graphics_bytes(frame) <= 64 * 1024,
+                "a native frame sent {} bytes of pictures",
+                graphics_bytes(frame)
+            );
+        }
+        let commands = commands(&written);
+        for command in &commands {
+            let data = command.split_once(';').map_or("", |(_, data)| data);
+            assert!(data.len() <= 4096, "a chunk of {} bytes", data.len());
+        }
+        let [first, middle @ .., last, placement] = commands.as_slice() else {
+            panic!("{} commands", commands.len());
+        };
+        assert!(first.starts_with("a=t,f=100,i=1,q=2,m=1;"));
+        assert!(!middle.is_empty(), "the picture went out in one chunk");
+        for command in middle {
+            assert!(command.starts_with("m=1,q=2;"), "{command:.32}");
+        }
+        assert!(last.starts_with("m=0,q=2;"));
+        assert_eq!(*placement, "a=p,U=1,i=1,c=3,r=2,q=2");
+        assert_eq!(
+            transmitted(&commands),
+            [(1, printed_bytes(0, bytes))],
+            "the picture did not arrive whole"
+        );
+    }
+
+    #[test]
+    fn a_native_region_closed_part_way_through_sending_a_picture_ends_it() {
+        // The shell writes next, and the terminal would read it as more of
+        // the picture.
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 200 * 1024));
+        render.stream(DIAGRAM).unwrap();
+        render.settle().unwrap();
+        stands(&mut render);
+        let mut written = window.take();
+        assert_eq!(render.rests_in(), Some(Duration::ZERO), "sent whole");
+
+        render.closes().unwrap();
+        written.push_str(&window.take());
+
+        let commands = commands(&written);
+        assert!(
+            commands
+                .first()
+                .is_some_and(|first| first.starts_with("a=t,f=100,i=1,q=2,m=1;"))
+        );
+        assert_eq!(
+            commands.last(),
+            Some(&"m=0,q=2;"),
+            "left open: {commands:.32?}"
+        );
+        assert!(!commands.iter().any(|command| command.starts_with("a=p")));
+        assert_eq!(render.rests_in(), None, "still owed after closing");
+    }
+
+    #[test]
+    fn a_native_picture_encoded_again_or_drawn_as_text_is_never_deleted() {
+        // The scrollback's cells still name the number the picture went out
+        // under, and the terminal draws them from what it holds.
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        render.stream(DIAGRAM).unwrap();
+        render.settle().unwrap();
+        stands(&mut render);
+        let mut written = window.take();
+        assert!(written.contains("\x1b_Ga=t,f=100,i=1,"), "{written:?}");
+
+        render.wears(Palette::resolve(true, Theme::Light, None, &|name| {
+            (name == "COLORTERM").then(|| "truecolor".to_owned())
+        }));
+        render.commit("after the theme").unwrap();
+        stands(&mut render);
+        written.push_str(&window.take());
+        render.diagrams(crate::drawing::Mode::Text);
+        render.commit("after the mode").unwrap();
+        stands(&mut render);
+        written.push_str(&window.take());
+
+        assert!(
+            commands(&written)
+                .iter()
+                .any(|command| command.starts_with("a=t,f=100,i=2,")),
+            "never encoded again: {:?}",
+            commands(&written)
+        );
+        assert!(!written.contains("a=d"), "{:?}", commands(&written));
+    }
+
+    #[test]
+    fn inside_tmux_every_native_command_is_wrapped_for_it() {
+        // Larger than a frame sends, so its first chunk, the chunks after
+        // it, its last and its placement all go out.
+        let bytes = 100 * 1024;
+        let window = Window::new(40, 8);
+        let mut render = native(&window);
+        render.passes_through(crate::graphics::Passthrough::On);
+        pictured_by(&mut render, Printed::new(3, 2, bytes));
+        stands(&mut render);
+        answered(&mut render);
+        sent_out(&window, &mut render, 64);
+        assert_eq!(render.rests_in(), None, "the picture was never sent whole");
+
+        let written = window.written();
+        let wrapped = written.matches("\x1bPtmux;\x1b\x1b_G").count();
+        assert!(wrapped > 3, "{wrapped} wrapped commands");
+        assert_eq!(
+            written.matches("\x1b_G").count(),
+            wrapped,
+            "a command went out unwrapped"
+        );
+        assert_eq!(
+            written.matches("\x1b\x1b\\\x1b\\").count(),
+            wrapped,
+            "a wrapped command was not closed for tmux and then for itself"
+        );
+        // Unwrapped, it is the picture whole and its placement.
+        let unwrapped = written
+            .replace("\x1bPtmux;\x1b\x1b_G", "\x1b_G")
+            .replace("\x1b\x1b\\\x1b\\", "\x1b\\");
+        let commands = commands(&unwrapped);
+        assert_eq!(transmitted(&commands), [(1, printed_bytes(0, bytes))]);
+        assert!(
+            commands.contains(&"a=p,U=1,i=1,c=3,r=2,q=2"),
+            "{commands:.40?}"
+        );
+        // The cells are text, which tmux draws itself.
+        assert!(written.contains(&placeholders(1, 0, 3)), "{written:.80?}");
+    }
+
+    #[test]
+    fn no_native_picture_is_drawn_where_colour_is_not_written() {
+        // `output.color never`, and `NO_COLOR`, on a terminal that confirmed
+        // Kitty: the diagram is its text, and nothing of a picture is sent,
+        // whether colour was off from the start or went off once the diagram
+        // stood in the region as a picture.
+        for palette in [
+            Palette::resolve(false, crate::Theme::Dark, None, &|_| None),
+            Palette::plain(),
+        ] {
+            let window = Window::new(40, 8);
+            let mut render = pictured(&window, Printed::new(3, 2, 300));
+            render.wears(palette);
+            answered(&mut render);
+            render.closes().unwrap();
+
+            let written = window.written();
+            assert!(!written.contains("\x1b_G"), "{written:?}");
+            assert!(!written.contains('\u{10EEEE}'), "{written:?}");
+            assert!(written.contains("graph"), "{written:?}");
+            assert!(
+                window.scrollback().iter().any(|row| row.contains("graph")),
+                "{:#?}",
+                window.scrollback()
+            );
+
+            let window = Window::new(40, 8);
+            let mut render = pictured(&window, Printed::new(3, 2, 300));
+            render.stream(DIAGRAM).unwrap();
+            render.settle().unwrap();
+            stands(&mut render);
+            assert!(
+                window.take().contains('\u{10EEEE}'),
+                "no picture to take off"
+            );
+            render.wears(palette);
+            for line in 0..12 {
+                render.commit(&format!("line {line}")).unwrap();
+            }
+            render.seal().unwrap();
+            stands(&mut render);
+            render.closes().unwrap();
+
+            let written = window.written();
+            assert!(!written.contains("\x1b_G"), "{written:?}");
+            assert!(!written.contains('\u{10EEEE}'), "{written:?}");
+            assert!(
+                window.scrollback().iter().any(|row| row.contains("graph")),
+                "{:#?}",
+                window.scrollback()
+            );
+        }
+    }
+
+    #[test]
+    fn a_native_picture_keeps_its_size_whatever_is_asked_of_it() {
+        // Native mode has no click to land on a picture and no Enter that
+        // resizes one: every picture is shown at Fit, and stays there.
+        let window = Window::new(40, 8);
+        let mut render = pictured(&window, Printed::new(3, 2, 300));
+        answered(&mut render);
+        window.take();
+
+        let id = render.record.picture_ids().next().unwrap();
+        let cells = render.record.payload(id).unwrap().cells();
+        assert_eq!(cells, (3, 2));
+        let lines: Vec<usize> = render.record.sources().map(|source| source.line).collect();
+        assert!(!lines.is_empty());
+        for line in lines {
+            assert!(!render.resizable(line));
+            assert!(!render.resizes(line).unwrap());
+        }
+        for row in 0..8 {
+            for column in 0..40 {
+                assert_eq!(render.pictured(row, column), None);
+            }
+            assert_eq!(render.labelled(row), None);
+        }
+        stands(&mut render);
+        assert_eq!(render.record.picture_ids().collect::<Vec<_>>(), [id]);
+        assert_eq!(render.record.payload(id).unwrap().cells(), cells);
+        let after = window.take();
+        assert!(
+            commands(&after)
+                .iter()
+                .all(|command| !command.starts_with("a=")),
+            "{after:?}"
+        );
+    }
 }

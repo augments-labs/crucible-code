@@ -331,9 +331,11 @@ pub enum UnpackError {
     /// It is not an archive of its format that can be read.
     #[error("the archive could not be read")]
     Corrupt(#[source] io::Error),
-    /// It is not a zip that can be read.
+    /// It is not a zip that can be read. The reader's error is boxed: it is
+    /// the largest thing this enum could hold, and every error that carries
+    /// this one is returned by value.
     #[error("the archive is not a zip that can be read")]
-    Zip(#[from] ZipError),
+    Zip(#[source] Box<ZipError>),
     /// What it unpacks to could not be written.
     #[error("the artifact could not be written at {}", .path.display())]
     Write {
@@ -343,6 +345,12 @@ pub enum UnpackError {
         #[source]
         source: io::Error,
     },
+}
+
+impl From<ZipError> for UnpackError {
+    fn from(error: ZipError) -> Self {
+        Self::Zip(Box::new(error))
+    }
 }
 
 impl Unpacker {
@@ -1633,19 +1641,20 @@ pub(super) fn made(staging: &Path, name: &str) -> Result<PathBuf, UnpackError> {
     let mut path = staging.to_path_buf();
     for part in name.split('/').filter(|part| !part.is_empty()) {
         path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => {
-                return Err(UnpackError::Write {
-                    path,
-                    source: io::ErrorKind::AlreadyExists.into(),
-                });
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                owner_only(&path).map_err(|source| UnpackError::Write {
-                    path: path.clone(),
-                    source,
-                })?;
+        match owner_only(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let metadata =
+                    fs::symlink_metadata(&path).map_err(|source| UnpackError::Write {
+                        path: path.clone(),
+                        source,
+                    })?;
+                if !metadata.is_dir() {
+                    return Err(UnpackError::Write {
+                        path,
+                        source: io::ErrorKind::AlreadyExists.into(),
+                    });
+                }
             }
             Err(source) => return Err(UnpackError::Write { path, source }),
         }

@@ -1,0 +1,66 @@
+---
+source: tests/whole_screen/main.rs
+expression: window.picture()
+---
+120x61 cursor 58,4 scrollback 10
+|│                                  │ · \ enter    adds a line without sending                                          │|
+|│                                  │ · shift+tab  steps the permission mode                                            │|
+|│                                  │ · ctrl+c     clears the line typed so far                                         │|
+|╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯|
+|                                                                                                                        |
+|› show me the corpus                                                                                                    |
+|                                                                                                                        |
+|A sequence diagram:                                                                                                     |
+|                                                                                                                        |
+|┌─ mermaid · sequence diagram                                                                                           |
+|│  ┌─────────┐      ┌───────┐                                                                                           |
+|│  │  Alice  │      │  Bob  │                                                                                           |
+|│  └─────────┘      └───────┘                                                                                           |
+|│       ┆ Hello         ┆                                                                                               |
+|│       ────────────────▸                                                                                               |
+|│       ┆ Hi            ┆                                                                                               |
+|│       ◂┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄                                                                                               |
+|│       ┆               ┆                                                                                               |
+|│  ┌─────────┐      ┌───────┐                                                                                           |
+|│  │  Alice  │      │  Bob  │                                                                                           |
+|│  └─────────┘      └───────┘                                                                                           |
+|└─                                                                                                                      |
+|                                                                                                                        |
+|A gantt chart:                                                                                                          |
+|                                                                                                                        |
+|┌─ mermaid · gantt                                                                                                      |
+|│ Gantt: Release (2026-11-01 → 2026-11-03, 3 days)                                                                      |
+|│                                                                                                                       |
+|│                   11-                                                                                                 |
+|│                                                                                                                       |
+|│ Tests                                                                                                                 |
+|│   Gate            ███  [11-01 → 11-03, 3d]                                                                            |
+|└─                                                                                                                      |
+|                                                                                                                        |
+|A git graph:                                                                                                            |
+|                                                                                                                        |
+|┌─ mermaid · git graph                                                                                                  |
+|│ *    one                                                                                                              |
+|│ ╭─╮                                                                                                                   |
+|│ │ *  two                                                                                                              |
+|│ ╰─╯                                                                                                                   |
+|│ M │  c2                                                                                                               |
+|│ main feature                                                                                                          |
+|└─                                                                                                                      |
+|                                                                                                                        |
+|A kind with no drawing of its own:                                                                                      |
+|                                                                                                                        |
+|┌─ mermaid · pie · not drawn as text · shown as written                                                                 |
+|│ pie                                                                                                                   |
+|│   "drawn" : 1                                                                                                         |
+|└─                                                                                                                      |
+|                                                                                                                        |
+|The corpus ends here.                                                                                                   |
+|                                                                                                                        |
+|                                                                                                                        |
+|                                                                                                                        |
+|                                                                                                         99% window left|
+|╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
+|│ ›                                                                                                                    │|
+|╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯|
+|ask mode on (shift+tab to cycle)                                                               anthropic · claude-test-1|

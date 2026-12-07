@@ -601,6 +601,7 @@ pub async fn account(
         | Command::Compact
         | Command::Cancel
         | Command::Decide(_)
+        | Command::Answer { .. }
         | Command::Clear
         | Command::Resume(_)
         | Command::SelectModel { .. }
@@ -620,6 +621,7 @@ pub async fn account(
         | Command::Context
         | Command::Usage
         | Command::AskLimits
+        | Command::ShowImage(_)
         | Command::Exit => Performed::Refused(Refusal::from(ErrorCode::Busy)),
     }
 }

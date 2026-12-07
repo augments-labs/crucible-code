@@ -17,8 +17,9 @@ cargo run -- --help
 ```
 
 The gate runs the tests through [cargo-nextest](https://nexte.st), which runs
-each test in a process of its own and many at once. Install the version CI
-uses:
+each test in a process of its own and many at once: at most one per processor
+for the tests that keep a processor busy, and several per processor beside them
+for the tests that mostly wait. Install the version CI uses:
 
 ```bash
 cargo install cargo-nextest --version '=0.9.146' --locked
@@ -50,10 +51,12 @@ target `main`: a release branch carrying the version bump, and a hotfix for
 something already published. [`RELEASING.md`](RELEASING.md) owns both.
 
 Both branches refuse direct pushes, force-pushes and deletion, and need
-`CI required` green before a merge. A pull request to `dev` merges once
+`CI required` green before a merge. A pull request to `dev` can merge once
 `CI required` is green on a head that is up to date with `dev`. Everything else
 is a task branch, and merging its pull request deletes it — the work is on `dev` by
 then, and the ruleset is what keeps the same rule from reaching `dev` or `main`.
+Who may merge or close a pull request is set out under
+[merging and closing](#merging-and-closing).
 
 ## Make a change
 
@@ -142,9 +145,11 @@ every section but that one, and `--only tests --partition hash:1/4` the first
 quarter of the suite. CI spreads the gate over machines this way; run without
 arguments, it is the whole gate.
 
-`scripts/sh/repo-checks.sh` needs `python3` 3.11 or later: its crate-layering
-check reads Cargo manifests and configuration with the standard library's
-`tomllib`.
+`scripts/sh/repo-checks.sh` and the tests and required-cases sections of
+`scripts/sh/rust-checks.sh` need `python3` 3.11 or later: the crate-layering
+check reads Cargo manifests and configuration, the tests section reads how many
+slots nextest's gate profile gives a test, and the required-cases check reads
+nextest's test groups, with the standard library's `tomllib`.
 
 A script lives under `scripts/sh` if a shell runs it and `scripts/python` if
 python3 does, so looking for one language means opening one directory. A new
@@ -208,6 +213,32 @@ test state is reclaimed the same way; only test state is affected, never the
 shipped directory. A directory with no claim beside it, such as one left by a
 build from before claims were written, is never removed this way; delete it by
 hand if you want it gone.
+
+The tests that run display math through the installed TeX in the sandbox,
+`crucible-app`'s `math_sandboxed`, need the broker built first in the same way.
+Each of them reads this host for itself and asserts the half it decides: with
+TeX and a sandbox that holds TeX's policy, the picture is made and every bound
+holds; without either, the check names the first thing missing and the formula
+stays text. Neither half is a skip. To run the TeX half on Linux you need:
+
+- TeX where crucible looks for it: `latex` and `dvisvgm` in `/usr/bin` or
+  `/bin`, the only `PATH` TeX's run is given, with that directory on your own
+  `PATH` too, which is where the tests look; and `/etc/texmf` and
+  `/var/lib/texmf`, as the Debian-family packages install them. TeX installed
+  only elsewhere, such as under `/usr/local/texlive`, is not found. On Debian
+  or Ubuntu, `sudo apt install texlive-latex-base dvisvgm`.
+- Bubblewrap 0.11.0 or newer that lists `--size` (`bwrap --help` shows it),
+  and a kernel of 5.14 or newer.
+- Unprivileged user namespaces. Ubuntu restricts them with AppArmor; relax
+  that with `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
+
+Then run them on their own, and read the line each test prints, `ran the
+TeX-present half` or `ran the TeX-absent half`, to see which one ran:
+
+```bash
+cargo build -p crucible-sandbox-broker
+cargo test -p crucible-app --test math_sandboxed -- --show-output
+```
 
 `scripts/required-cases.json` names the obligations that must keep running
 whatever the tests are called: `scripts/sh/rust-checks.sh` checks that each one
@@ -275,6 +306,40 @@ the diff, in the table, and what each checked against and found, under the
 box. The pull request is weighed on who made it, its proof and that review,
 not closed for the empty box.
 
+### Merging and closing
+
+Only a maintainer, or an agent a maintainer authorized, merges or closes a
+pull request. A maintainer is a person with maintain or admin access to the
+repository on GitHub. Opening a pull request, or having write access, is not
+leave to merge or close one.
+
+An agent merges a pull request only when all of these hold:
+
+- **A maintainer authorized it.** A maintainer said, in the pull request or
+  in the session that drives the agent, that the agent may merge that pull
+  request.
+- **The merged head is the one reviewed and green.** `CI required` is green
+  on the head the review read, and that head is up to date with the base. The
+  merge names the head, with `gh pr merge --merge --match-head-commit <sha>`,
+  so a commit pushed after the review stops it.
+- **Every finding has an outcome.** Each one is fixed and re-reviewed,
+  refuted with the evidence, or left with the reason the pull request states.
+  A finding that would make the change wrong or unsafe to ship is neither
+  refuted nor left except by a maintainer's decision.
+
+A maintainer merges these, never an agent:
+
+- anything against `main`, which means a release branch or a hotfix;
+- a change that weakens or removes a gate, a required case, a CI workflow or
+  a ruleset, or widens a budget;
+- a change that widens the licenses `deny.toml` allows;
+- a change to who may merge or close a pull request.
+
+An agent a maintainer authorized to close pull requests closes only one it
+opened, and only when another pull request supersedes or duplicates it. It
+links that pull request in a comment as it closes. Any other pull request is
+closed by a maintainer.
+
 ## Changelog entries
 
 An entry is for a user-visible change, written for someone deciding whether to
@@ -321,9 +386,33 @@ scripts/sh/bench.sh
 ```
 
 The probes and thresholds are owned by that script. Use its `startup`,
-`tools`, `mem`, `grep`, `stream`, or `live` argument to run one family. Shared
-CI runners provide a trend; release measurements are taken on a quiet machine
-as described in [`RELEASING.md`](RELEASING.md).
+`tools`, `mem`, `grep`, `stream`, `live`, `drawing`, `picture-wait` or
+`tex-slab` argument to run one family:
+
+- `drawing` times a diff, formula or diagram drawer laying out the largest
+  block it accepts at its caps, and a diagram made into a picture.
+- `picture-wait` times the drawing thread while a display formula's picture is
+  being made, and needs nothing but the default build.
+- `tex-slab` weighs the host's kernel memory while TeX writes files in the
+  sandbox. It runs only when named, never in a run with no argument, and on a
+  host without TeX or the sandbox's backend it fails rather than skips. It
+  needs the TeX, Bubblewrap, kernel and user namespaces the `math_sandboxed`
+  tests need above, on Linux, and it builds `crucible-sandbox-broker` in
+  release for you.
+- `mem`'s colour probe measures a `crucible` built with the
+  `bench-math-stand-in` feature, which answers every display formula with one
+  kept picture without TeX or the sandbox. The script builds that probe and
+  `crucible` with the feature, copies them into
+  `target/bench-math-stand-in/release/`, builds the default straight away,
+  which costs one more build and link of the root package, then runs the
+  colour probe from the copy. A run that completes leaves the default build at
+  `target/release/crucible`; one stopped between the two builds, killed or
+  failed (a failed default build also leaves it), leaves the stand-in there
+  until the next run replaces it. No other build names the feature, and a
+  build that ships must not.
+
+Shared CI runners provide a trend; release measurements are taken on a quiet
+machine as described in [`RELEASING.md`](RELEASING.md).
 
 Compile-time changes can also be compared without an absolute gate:
 

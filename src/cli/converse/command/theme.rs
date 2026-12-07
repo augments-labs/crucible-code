@@ -25,7 +25,7 @@
 //! table of colours and half in another.
 
 use crucible_config::ThemeChoice;
-use crucible_tui::{Glyphs, Offered, Panel, Renderer, Row, Slot, Terminal};
+use crucible_tui::{Glyphs, Ground, Offered, Panel, Renderer, Row, Slot, Terminal};
 
 use crate::cli::Fatal;
 use crate::cli::client::unwritten;
@@ -40,8 +40,9 @@ use super::{Terms, say};
 /// What escape leaves behind, in place of the listing it used to write.
 const LEFT: &str = "cancelled, no theme taken";
 
-/// The one key worth naming under the panel.
-const FOOTER: &str = "enter takes it · esc puts back the one in force";
+/// The keys worth naming under the panel, parted by the glyph set's dot when
+/// it is drawn.
+const FOOTER: &[&str] = &["enter takes it", "esc puts back the one in force"];
 
 /// The few words at the top saying what is being chosen.
 const TITLE: &str = "Theme";
@@ -156,24 +157,34 @@ fn specimen(standing: &Standing, columns: usize, _glyphs: Glyphs) -> Vec<Row> {
 }
 
 /// One line of code, read the way a fenced block in the transcript is read.
+///
+/// What comes back is the code and nothing of its frame: the reading says a
+/// top edge, then the line behind its gutter, then a bottom edge, each on a
+/// row of its own, and the specimen draws a gutter of its own and no edges.
 fn read_as_code(line: &str) -> Vec<(Slot, String)> {
     /// The width a reading is laid out against. A fenced line is drawn where it
     /// stands whatever the window is, so this specimen is never measured.
     const ROOM: usize = 80;
 
-    let mut runs = Vec::new();
-    let mut markdown = crucible_tui::Markdown::default();
+    let mut rows: Vec<Vec<(Slot, String)>> = vec![Vec::new()];
+    // As written, so the fenced line reaches here as runs and is never held
+    // back as a whole block.
+    let mut markdown = crucible_tui::Markdown::default().as_written();
 
-    markdown.read(
-        &format!("```rust\n{line}\n```\n"),
-        ROOM,
-        &mut |slot, text, _| {
-            if text != "\n" {
-                runs.push((slot, text.to_owned()));
+    markdown.read(&format!("```rust\n{line}\n```\n"), ROOM, &mut |said| {
+        if let crucible_tui::markdown::Said::Run { slot, text, .. } = said {
+            if text == "\n" {
+                rows.push(Vec::new());
+            } else if let Some(row) = rows.last_mut() {
+                row.push((slot, text.to_owned()));
             }
-        },
-    );
-    runs
+        }
+    });
+
+    // The second row is the line, and the first run of it is its gutter.
+    let mut code = rows.into_iter().nth(1).unwrap_or_default().into_iter();
+    code.next();
+    code.collect()
 }
 
 /// Runs the command.
@@ -288,10 +299,17 @@ enum Axis {
 struct Standing {
     axis: Axis,
     interface: usize,
-    code: usize,
+    /// Which syntax theme the mark is on. `None` while nothing has named one
+    /// and the mark has not moved on that axis, and then code is drawn in the
+    /// one the interface row previewed draws it in unless said — so moving
+    /// from `dark` to `light` shows the code that taking `light` would give.
+    code: Option<usize>,
     /// Every syntax theme there is, read once when the panel opens rather than
     /// per frame — the list does not change while somebody is looking at it.
     themes: Vec<String>,
+    /// Which way the terminal said its ground goes, which is what `auto` and
+    /// `ansi` are answered from.
+    ground: Option<Ground>,
 }
 
 impl Standing {
@@ -307,15 +325,40 @@ impl Standing {
     fn at(&mut self) -> &mut usize {
         match self.axis {
             Axis::Interface => &mut self.interface,
-            Axis::Code => &mut self.code,
+            Axis::Code => {
+                let at = self.code_at();
+                self.code.get_or_insert(at)
+            }
         }
+    }
+
+    /// The interface theme the mark is standing on, as a table.
+    fn table(&self) -> crucible_tui::Theme {
+        let (choice, ..) = EVERY.get(self.interface).copied().unwrap_or(EVERY[0]);
+        Style::theme(Some(choice), self.ground)
+    }
+
+    /// What that table draws code in where nothing named a syntax theme.
+    fn unless_said(&self) -> &'static str {
+        crucible_tui::syntax::theme_unless_said(self.table(), self.ground)
+    }
+
+    /// Which row of the code list the mark is on.
+    fn code_at(&self) -> usize {
+        self.code.unwrap_or_else(|| {
+            let unless_said = self.unless_said();
+            self.themes
+                .iter()
+                .position(|named| named == unless_said)
+                .unwrap_or_default()
+        })
     }
 
     /// The syntax theme the mark is standing on.
     fn syntax(&self) -> &str {
-        self.themes
-            .get(self.code)
-            .map_or(crucible_tui::syntax::THEME_UNLESS_SAID, String::as_str)
+        self.code
+            .and_then(|at| self.themes.get(at))
+            .map_or(self.unless_said(), String::as_str)
     }
 }
 
@@ -339,7 +382,6 @@ fn chosen<T: Terminal>(
     while_waiting: &mut dyn FnMut(&mut Renderer<T>) -> Result<(), Fatal>,
 ) -> Result<Picked, Fatal> {
     let was = terms.style();
-    let ground = was.ground();
     let themes = crucible_tui::syntax::every_theme();
 
     let mut standing = Standing {
@@ -350,19 +392,19 @@ fn chosen<T: Terminal>(
             .unwrap_or_default(),
         code: themes
             .iter()
-            .position(|named| Some(named.as_str()) == terms.reading.borrow().as_deref())
-            .unwrap_or_default(),
+            .position(|named| Some(named.as_str()) == terms.reading.borrow().as_deref()),
         themes,
+        ground: was.ground(),
     };
 
     let ended = region::stand_while(
         renderer,
         // The preview: both axes as the mark is standing on them, so moving on
         // either one visibly changes the column on the right.
-        |standing: &Standing| previewing(was, ground, standing),
+        |standing: &Standing| previewing(was, standing),
         &mut standing,
         |standing, columns, room| {
-            let style = previewing(was, ground, standing);
+            let style = previewing(was, standing);
             (laid(standing, style, columns, room), None)
         },
         walking,
@@ -418,9 +460,8 @@ fn walking(arrived: Pressed, standing: &mut Standing) -> Moved {
 }
 
 /// The style both marks together preview.
-fn previewing(was: Style, ground: Option<crucible_tui::Ground>, standing: &Standing) -> Style {
-    let (choice, ..) = EVERY.get(standing.interface).copied().unwrap_or(EVERY[0]);
-    let wearing = was.wearing(Style::theme(Some(choice), ground));
+fn previewing(was: Style, standing: &Standing) -> Style {
+    let wearing = was.wearing(standing.table());
 
     match crucible_tui::syntax::colours(standing.syntax()) {
         Some(six) => wearing.reading(six),
@@ -440,6 +481,7 @@ fn previewing(was: Style, ground: Option<crucible_tui::Ground>, standing: &Stand
 /// where the list stops would draw a box around half of what is being chosen.
 fn laid(standing: &Standing, style: Style, columns: usize, room: usize) -> Vec<Row> {
     let glyphs = style.glyphs();
+    let footer = FOOTER.join(&format!(" {} ", glyphs.dot()));
     let mut rows = vec![
         Row::new().then(Slot::Accent, glyphs.horizontal().repeat(columns)),
         Row::new(),
@@ -470,7 +512,7 @@ fn laid(standing: &Standing, style: Style, columns: usize, room: usize) -> Vec<R
         shown: &shown,
         chosen: match standing.axis {
             Axis::Interface => standing.interface,
-            Axis::Code => standing.code,
+            Axis::Code => standing.code_at(),
         },
         // Drawn below, across the whole width, for the reason the rule is: it
         // names the keys for the picture rather than for the column on the left.
@@ -487,7 +529,7 @@ fn laid(standing: &Standing, style: Style, columns: usize, room: usize) -> Vec<R
         rows.extend(ruleless(list));
         rows.extend(beneath);
         rows.push(Row::new());
-        rows.push(Row::new().then(Slot::Quiet, clip(FOOTER, columns)));
+        rows.push(Row::new().then(Slot::Quiet, clip(&footer, columns)));
         return rows;
     }
 
@@ -517,7 +559,7 @@ fn laid(standing: &Standing, style: Style, columns: usize, room: usize) -> Vec<R
     }
 
     rows.push(Row::new());
-    rows.push(Row::new().then(Slot::Quiet, clip(FOOTER, columns)));
+    rows.push(Row::new().then(Slot::Quiet, clip(&footer, columns)));
     rows
 }
 
@@ -540,7 +582,8 @@ fn axes(axis: Axis, glyphs: Glyphs) -> Row {
         );
     }
 
-    row.push(Slot::Quiet, "(← → )");
+    let (left, right) = glyphs.stepping();
+    row.push(Slot::Quiet, format!("({left} {right} )"));
     row
 }
 
@@ -573,9 +616,23 @@ pub(super) fn wear<T: Terminal>(name: &str, renderer: &mut Renderer<T>, terms: &
 }
 
 /// Puts `choice` in force and repaints every row on screen in it.
+///
+/// Where no syntax theme is named, or the one named is none this build has,
+/// code is read again in the one the new table draws it in: a table for the
+/// other ground would leave code drawn for the ground it left.
 fn put_on<T: Terminal>(choice: ThemeChoice, renderer: &mut Renderer<T>, terms: &Terms) {
     let was = terms.style();
     let now = was.wearing(Style::theme(Some(choice), was.ground()));
+    let named = terms
+        .reading
+        .borrow()
+        .as_deref()
+        .and_then(crucible_tui::syntax::colours);
+    let now = match named {
+        Some(_) => now,
+        None => crucible_tui::syntax::colours(now.syntax_unless_said())
+            .map_or(now, |six| now.reading(six)),
+    };
 
     terms.style.set(now);
     terms.chosen.set(Some(choice));

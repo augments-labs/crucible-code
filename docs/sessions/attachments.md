@@ -20,6 +20,11 @@ attached](#what-may-be-attached), and names a file that is there, is attached:
 what is wrong with the layout in shot.png
 ```
 
+Only words you write choose a file. When a command left running
+[ends on its own](../tools/commands.md#when-one-ends-on-its-own) and the note
+about it starts a turn, nothing in that note is attached, even a path or an
+`[Image #N]` marker the command printed.
+
 A relative path names a file in the workspace, and an absolute path under a
 directory that [`permissions.extraDirectories`](../permissions/directories.md)
 adds counts as one too. A leading `~` is not expanded, so write the path out.
@@ -293,9 +298,12 @@ belong to.
 ## When the model asks for one itself
 
 `read` on a picture hands the file back attached rather than as text, under
-the same ceilings; [A picture is looked at rather than
+the same ceilings, and once the turn is over the transcript shows it, where the
+session draws pictures and the file still holds what was read: see [An image a
+turn named](transcript.md#an-image-a-turn-named). A read rule that refuses the
+file hides it there too. [A picture is looked at rather than
 read](../tools/files.md#a-picture-is-looked-at-rather-than-read) has the
-sentences it answers with. A PDF or a video is not handed back that way even
+sentences `read` answers with. A PDF or a video is not handed back that way even
 on a model that reads one: [A document is read by converting it
 first](../tools/files.md#a-document-is-read-by-converting-it-first) and [A
 video is read as the frames pulled out of
