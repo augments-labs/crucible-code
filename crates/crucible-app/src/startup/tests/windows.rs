@@ -8,6 +8,7 @@ fn a_model_this_build_knows_starts_at_its_native_window() {
     let settings = Settings::default();
 
     for (provider, model, held) in [
+        ("anthropic", "claude-fable-5-2", 1_000_000),
         ("anthropic", "claude-fable-5-1", 1_000_000),
         ("anthropic", "claude-sonnet-5", 1_000_000),
         ("anthropic", "claude-haiku-5-5", 1_000_000),

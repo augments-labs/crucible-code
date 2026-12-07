@@ -228,7 +228,7 @@ reaches each provider as it does with no
 ### `anthropic: HTTP 401: check the Anthropic API key and its model access`
 
 The provider refused the request with that status. For Anthropic's
-`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5` and
+`claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5` and
 `claude-haiku-5-5`, OpenAI's `gpt-6-astra` and every Google model the message
 is a sentence of crucible's own, chosen by status; for any other model, and for
 every other provider, it is the service's own words, read for at most 8 KiB and
@@ -266,7 +266,7 @@ sites](../providers/providers.md#rows-and-sites).
 
 The request was accepted and the failure arrived inside the answer:
 `overloaded_error`, `api_error`, `timeout_error` or `rate_limit_error`. The
-sentence is crucible's own for `claude-fable-5-1`, `claude-opus-5-5`,
+sentence is crucible's own for `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5-5`,
 `claude-sonnet-5-5` and `claude-haiku-5-5`; any other Anthropic model shows the
 service's words after the kind, as in `anthropic: overloaded_error: Overloaded`. It is about the
 moment, not the request, so crucible asked again twice, a quarter and then half a second later, with `retrying` in the row above
@@ -276,7 +276,7 @@ away](../providers/providers.md#when-a-response-goes-away).
 
 ### `anthropic: unexpected response: Anthropic reported a message failure; private details omitted`
 
-The other failure `claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`
+The other failure `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`
 and `claude-haiku-5-5` report from inside an answer: Anthropic put an error in
 the stream whose kind is none of the four above. crucible keeps neither the kind nor the words,
 because a response from one of these can carry the model's private history, and it does not ask again: a kind outside those four

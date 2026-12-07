@@ -2,7 +2,8 @@
 //! the models the vendor serves fast, how an answer says the speed it was
 //! served at, and the refusals taken for a refusal of fast.
 //!
-//! Read on 2026-09-30 from the vendor's fast mode page and API reference. The
+//! Read on 2026-09-30 from the vendor's fast mode page and API reference, and
+//! for Fable 5.2 on 2026-12-07. The
 //! vendor says only that a refused fast request "returns an error"; which
 //! errors those are is taken from open harnesses that are not the vendor's,
 //! which match the message a refusal carries.
@@ -29,12 +30,22 @@ const OPUS_55_PRICE: Cost = Cost {
     ..PRICE
 };
 
+/// What `Fast` costs on Claude Fable 5.2, read 2026-12-07: twice its
+/// standard price, at the same speed, and served by default to every
+/// organization past the Evaluation tier rather than as a preview.
+const FABLE_52_PRICE: Cost = Cost {
+    price: "$16 / $80 per million input / output tokens",
+    caveat: None,
+    ..PRICE
+};
+
 /// How `model` is asked to answer fast on the vendor's own address, and on
 /// a configured one, `None`.
 pub(super) fn form(vendor: bool, model: &str) -> FastForm {
     match (vendor, model) {
         (true, "claude-opus-5") => FastForm::Field(PRICE),
         (true, "claude-opus-5-5") => FastForm::Field(OPUS_55_PRICE),
+        (true, "claude-fable-5-2") => FastForm::Field(FABLE_52_PRICE),
         _ => FastForm::None,
     }
 }

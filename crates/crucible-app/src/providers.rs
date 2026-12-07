@@ -67,8 +67,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Anthropic::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-10-16",
+        reviewed: "2026-12-07",
         models: &[
+            Model::shown("claude-fable-5-2", "Claude Fable 5.2", EVERY),
             Model::shown("claude-fable-5-1", "Claude Fable 5.1", EVERY),
             Model::new("claude-fable-5", EVERY),
             Model::new("claude-opus-5-5", EVERY),

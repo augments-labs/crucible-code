@@ -68,6 +68,12 @@ use serde_json::Value;
 const OFFERED: &[Offer] = &[
     (
         "anthropic",
+        "claude-fable-5-2",
+        Some("claude-fable-5-2"),
+        None,
+    ),
+    (
+        "anthropic",
         "claude-fable-5-1",
         Some("claude-fable-5-1"),
         None,

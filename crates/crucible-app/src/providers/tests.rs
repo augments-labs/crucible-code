@@ -613,6 +613,7 @@ fn requested_models_have_exact_limits_and_supported_effort_ladders() {
         ("google", "gemini-3.8-flash", 1_048_576, 65_536),
         ("google", "gemini-3.6-flash", 1_048_576, 65_536),
         ("google", "gemini-3.1-pro-preview", 1_048_576, 65_536),
+        ("anthropic", "claude-fable-5-2", 1_000_000, 128_000),
         ("anthropic", "claude-fable-5-1", 1_000_000, 128_000),
         ("anthropic", "claude-haiku-5-5", 1_000_000, 128_000),
         ("openai", "gpt-6.2-astra", 922_000, 128_000),
@@ -1662,6 +1663,7 @@ fn openai_and_anthropic_list_their_current_models_before_the_ones_they_replace()
     assert_eq!(
         listed("anthropic"),
         [
+            "claude-fable-5-2",
             "claude-fable-5-1",
             "claude-fable-5",
             "claude-opus-5-5",
