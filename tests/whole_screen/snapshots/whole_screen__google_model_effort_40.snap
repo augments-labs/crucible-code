@@ -1,5 +1,6 @@
 ---
 source: tests/whole_screen/main.rs
+assertion_line: 3143
 expression: models
 ---
 40x24 cursor 3,16 scrolled 0
@@ -12,12 +13,12 @@ expression: models
 |╭──────────────────────────────────────╮|
 |│  ‹All› · Anthropic · DeepSeek · Googl│|
 |├──────────────────────────────────────┤|
-|│ › gemini-4-argon       1.0M  fast    │|
-|│   gemini-3.8-flash     1.0M  ← now   │|
-|│   gemini-3.7-flash     1.0M  fast    │|
+|│ › gemini-4-carbon      1.0M  fast    │|
+|│   gemini-4-neon        1.0M  fast    │|
+|│   gemini-4-hydrogen    1.0M  ← now   │|
+|│   gemini-3.8-flash     1.0M  fast    │|
 |│   gemini-3.6-flash     1.0M  fast    │|
 |│   gemini-3.1-pro-prev  1.0M  fast    │|
-|│                                      │|
 |│                                      │|
 |│                                      │|
 |│                                      │|

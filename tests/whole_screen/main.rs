@@ -3134,7 +3134,7 @@ fn google_login_and_model_selection_keep_keys_private_and_offer_three_efforts() 
         let models = window.picture();
         // The model this case takes below; at forty columns the providers
         // folded into the header are cut before Google's name ends.
-        assert!(models.contains("gemini-3.8-flash"), "{models}");
+        assert!(models.contains("gemini-4-carbon"), "{models}");
         assert!(models.contains("low"));
         assert!(models.contains("medium"));
         assert!(models.contains("high"));
@@ -3142,7 +3142,7 @@ fn google_login_and_model_selection_keep_keys_private_and_offer_three_efforts() 
         assert!(!models.contains("max"));
         insta::assert_snapshot!(format!("google_model_effort_{columns}"), models);
         window.types("\r");
-        assert!(window.picture().contains("gemini-3.8-flash"));
+        assert!(window.picture().contains("gemini-4-carbon"));
     }
 }
 

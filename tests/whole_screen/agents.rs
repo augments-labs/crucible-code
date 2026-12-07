@@ -591,7 +591,9 @@ fn a_model_taken_off_the_shelf_of_a_provider_reached_through_an_agent_moves_onto
             None,
             (Some(&script), ROUTED),
         );
-        window.types_until("/model\r", "claude-sonnet-5-5");
+        // The shelf opens on the newest models first, so the one taken is
+        // searched for rather than awaited below the fold.
+        window.types_until("/model\r", "Models");
         window.types_until("claude-sonnet-5-5", "claude-sonnet-5-5");
         window.types_until("\r", "anthropic is reached through");
         moved_onto(&window);
