@@ -1721,7 +1721,7 @@
       "opened": [
         "Watched::open(&format!(\"google-login-{columns}\"), columns, 24)"
       ],
-      "sha256": "3624fda9fab2b99073e2b49e0c2bcdf4fd2b31f97cdd15c948528432ed9742bb"
+      "sha256": "02dec09555988680994fd053d92ab229ccc959410c89fee3e353a0e9e2dea7fa"
     },
     {
       "capture": "tests/whole_screen/snapshots/whole_screen__google_model_effort_80.snap",
@@ -1729,7 +1729,7 @@
       "opened": [
         "Watched::open(&format!(\"google-login-{columns}\"), columns, 24)"
       ],
-      "sha256": "ac900375383dbec234885b903c5ed5740925d2b1f4bf482962fd858d1b764b83"
+      "sha256": "50123607557247339097b96576591f38a944842b7b09fbecab26102d6a70c0f3"
     },
     {
       "capture": "tests/whole_screen/snapshots/whole_screen__leaving_the_key_box_says_nothing_was_signed_in.snap",
@@ -1777,7 +1777,7 @@
       "opened": [
         "Watched::launched( &case, columns, 24, &watched::Launch { document: &document, env: &[], args: &[], home: Some(&home), }, )"
       ],
-      "sha256": "2b55e1a408f55910b168579bdf88dc1c1a89aee9360f890aa6b20d0cfed4436a"
+      "sha256": "9381c0a24749a4c411d1edf2d56c89a42ebec13b4c779a58a93af2430d5065cf"
     },
     {
       "capture": "tests/whole_screen/snapshots/whole_screen__model_signed_in_80.snap",
@@ -1785,7 +1785,7 @@
       "opened": [
         "Watched::launched( &case, columns, 24, &watched::Launch { document: &document, env: &[], args: &[], home: Some(&home), }, )"
       ],
-      "sha256": "5bda6f09a28018e4badadfd8ddb9869379b19c968758fbc6e3306ab19704a856"
+      "sha256": "2a0d5c115d36c327040ee744471f317cf9903f5482d88fe0b1bc79a395bad1e6"
     },
     {
       "capture": "tests/whole_screen/snapshots/whole_screen__model_trains_80.snap",
@@ -1794,7 +1794,7 @@
         "Vendor::answering(\"Two plus two is four.\")",
         "Watched::keyless(\"model-trains\", 80, 24, &vendor)"
       ],
-      "sha256": "93457ebf24d93312e1bd3714305f754d5fa5fb56d1dc74710ef99e2dbf62e7e7"
+      "sha256": "38a392de957e4447f273e7dcd1790fa04e4743db3f251b3c13617324057da0ce"
     },
     {
       "capture": "tests/whole_screen/snapshots/whole_screen__native__a_one_row_reply_carries_its_mark_in_native_mode.snap",
@@ -1966,7 +1966,7 @@
         "Vendor::answering(&crate::a_long_answer())",
         "Watched::native(case, 80, 24, vendor)"
       ],
-      "sha256": "b3ee3da32e7c444d287ce232623e2752da589581bfdf1d961f58887afb595305"
+      "sha256": "065eddb12d3b27122c54f7f2043cb094d4c52630118ff24bbc3e8e43112f3017"
     },
     {
       "capture": "tests/whole_screen/snapshots/whole_screen__native__native_queue_sent_all_now_in_ascii_at_40.snap",

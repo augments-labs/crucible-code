@@ -29,13 +29,18 @@ pub(super) fn serialize_at(
     scope: ContinuationScope,
     fast: bool,
 ) -> Result<String, ProviderError> {
-    if matches!(
-        request.effort,
-        Some(crucible_models::Effort::Xhigh | crucible_models::Effort::Max)
-    ) {
-        return Err(super::protocol(
-            "Google thinking level must be low, medium or high",
-        ));
+    match request.effort {
+        Some(crucible_models::Effort::Max) => {
+            return Err(super::protocol(
+                "Google thinking level must be low, medium, high or xhigh",
+            ));
+        }
+        Some(crucible_models::Effort::Xhigh) if !xhigh(request.model) => {
+            return Err(super::protocol(
+                "this Google model's thinking level must be low, medium or high",
+            ));
+        }
+        _ => {}
     }
     let mut json = Json::new();
     let mut outcome = Ok(());
@@ -75,6 +80,13 @@ pub(super) fn serialize_at(
     outcome.map(|()| json.finish())
 }
 
+/// The models whose thinking level goes up to `xhigh`, as Google's thinking
+/// page (read 2026-12-07) lists them; every other model it lists stops at
+/// `high`, and none takes `max`.
+fn xhigh(model: &str) -> bool {
+    matches!(model, "gemini-4-neon" | "gemini-4-hydrogen")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,19 +97,40 @@ mod tests {
     #[test]
     fn unsupported_google_efforts_are_rejected_before_serialization() {
         let transcript = Transcript::new();
-        for effort in [Effort::Xhigh, Effort::Max] {
-            let request = Request {
-                purpose: RequestPurpose::Turn,
-                model: "gemini-3.1-pro-preview",
-                transcript: &transcript,
-                tools: &[],
-                max_tokens: 4096,
-                system: None,
-                effort: Some(effort),
-                attached: &[],
-                prompt_cache: None,
-            };
-            assert!(serialize(&request, scope()).is_err());
+        let request = |model, effort| Request {
+            purpose: RequestPurpose::Turn,
+            model,
+            transcript: &transcript,
+            tools: &[],
+            max_tokens: 4096,
+            system: None,
+            effort: Some(effort),
+            attached: &[],
+            prompt_cache: None,
+        };
+        for model in [
+            "gemini-4-carbon",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.1-pro-preview",
+        ] {
+            for effort in [Effort::Xhigh, Effort::Max] {
+                assert!(
+                    serialize(&request(model, effort), scope()).is_err(),
+                    "{model}"
+                );
+            }
+        }
+        for model in ["gemini-4-neon", "gemini-4-hydrogen"] {
+            assert!(serialize(&request(model, Effort::Max), scope()).is_err());
+            let body: Value =
+                serde_json::from_str(&serialize(&request(model, Effort::Xhigh), scope()).unwrap())
+                    .unwrap();
+            assert_eq!(
+                body.pointer("/generation_config/thinking_level"),
+                Some(&json!("xhigh")),
+                "{model}"
+            );
         }
     }
 
@@ -266,7 +299,7 @@ mod tests {
             ToolArgs, ToolCall, ToolId, ToolResult,
         };
         let mut state =
-            Continuation::new(super::super::PROTOCOL, "gemini-3.7-flash", scope()).unwrap();
+            Continuation::new(super::super::PROTOCOL, "gemini-3.6-flash", scope()).unwrap();
         for part in [
             ContinuationPart::Opaque(
                 ContinuationData::new(
@@ -366,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn argon_history_is_native_alone_and_across_the_listed_google_models() {
+    fn gemini_4_history_is_native_alone_and_across_the_listed_google_models() {
         use crucible_types::{
             Continuation, ContinuationData, ContinuationPart, RecordedToolOutput, StopReason,
             ToolArgs, ToolCall, ToolId, ToolResult,
@@ -433,14 +466,15 @@ mod tests {
                     .any(|step| step.get("type").and_then(Value::as_str) == Some("thought"))
         };
         for (recorded, asked) in [
-            ("gemini-4-argon", "gemini-4-argon"),
-            ("gemini-3.7-flash", "gemini-4-argon"),
-            ("gemini-4-argon", "gemini-3.1-pro-preview"),
+            ("gemini-4-hydrogen", "gemini-4-hydrogen"),
+            ("gemini-4-carbon", "gemini-4-hydrogen"),
+            ("gemini-3.8-flash", "gemini-4-neon"),
+            ("gemini-4-neon", "gemini-3.1-pro-preview"),
         ] {
             assert!(native(&steps(recorded, asked)), "{recorded} -> {asked}");
         }
         assert!(
-            !native(&steps("gemini-4-argon", "gemini-unlisted")),
+            !native(&steps("gemini-4-hydrogen", "gemini-unlisted")),
             "an unlisted recipient gets neutral history"
         );
     }

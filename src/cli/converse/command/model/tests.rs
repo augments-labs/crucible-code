@@ -634,6 +634,8 @@ fn using<'a>(
 }
 
 const SIGNED_IN: &[&str] = &[
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
     "gpt-6-astra",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
@@ -701,7 +703,7 @@ fn one_provider_marked_is_headed_by_its_credential_and_closed_by_what_a_key_adds
     );
     assert_eq!(
         super::closing(qwen, &plan, Glyphs::Ascii).as_deref(),
-        Some("3 more with an API key - /login")
+        Some("4 more with an API key - /login")
     );
 }
 

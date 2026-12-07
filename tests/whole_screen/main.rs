@@ -3086,10 +3086,15 @@ fn the_key_box_stands_empty_under_the_provider_it_is_for() {
 fn model_picker_rows_show_wire_ids_instead_of_display_names() {
     let mut window = Watched::open("model-wire-ids", 100, 24);
     for (query, id) in [
-        ("Astra", "gpt-6-astra"),
+        ("GPT-6.2 Astra", "gpt-6.2-astra"),
+        ("GPT-6.2 Sol", "gpt-6.2-sol"),
+        ("GPT-6 Astra", "gpt-6-astra"),
+        ("Fable 5.2", "claude-fable-5-2"),
         ("Fable 5.1", "claude-fable-5-1"),
+        ("Gemini 4 Hydrogen", "gemini-4-hydrogen"),
+        ("Gemini 4 Neon", "gemini-4-neon"),
+        ("Gemini 4 Carbon", "gemini-4-carbon"),
         ("Gemini 3.8", "gemini-3.8-flash"),
-        ("Gemini 3.7", "gemini-3.7-flash"),
         ("Gemini 3.6", "gemini-3.6-flash"),
         ("Gemini 3.1", "gemini-3.1-pro-preview"),
         ("K2.7 Coding Highspeed", "kimi-for-coding-highspeed"),
@@ -3129,7 +3134,7 @@ fn google_login_and_model_selection_keep_keys_private_and_offer_three_efforts() 
         let models = window.picture();
         // The model this case takes below; at forty columns the providers
         // folded into the header are cut before Google's name ends.
-        assert!(models.contains("gemini-3.8-flash"), "{models}");
+        assert!(models.contains("gemini-4-carbon"), "{models}");
         assert!(models.contains("low"));
         assert!(models.contains("medium"));
         assert!(models.contains("high"));
@@ -3137,7 +3142,7 @@ fn google_login_and_model_selection_keep_keys_private_and_offer_three_efforts() 
         assert!(!models.contains("max"));
         insta::assert_snapshot!(format!("google_model_effort_{columns}"), models);
         window.types("\r");
-        assert!(window.picture().contains("gemini-3.8-flash"));
+        assert!(window.picture().contains("gemini-4-carbon"));
     }
 }
 
@@ -5394,18 +5399,18 @@ fn choosing_a_model_of_a_warned_route_asks_first_and_going_back_returns_to_it() 
         (&[], None),
     );
     window.types("/model\r");
-    window.types("gemini-3.7");
+    window.types("gemini-3.6");
     window.types_until(
         "\r",
         "Takes this choice; this route is not asked about again",
     );
 
-    window.types_until("\x1b", "› gemini-3.7-flash");
+    window.types_until("\x1b", "› gemini-3.6-flash");
     let shelf = window.picture();
     assert!(!shelf.contains("Use it anyway"), "{shelf}");
 
     window.types_until("\r", "Use it anyway");
-    window.types_until("\r", "gemini-3.7-flash");
+    window.types_until("\r", "gemini-3.6-flash");
     assert!(
         warning::said(&window).contains("key:google"),
         "{}",
@@ -5582,7 +5587,7 @@ fn a_provider_logged_out_while_another_answers_is_asked_about_again_at_model() {
     );
 
     window.types("/model\r");
-    window.types("gemini-3.7");
+    window.types("gemini-3.6");
     window.types_until("\r", "Takes this choice");
     assert_eq!(
         proxy.asked(),

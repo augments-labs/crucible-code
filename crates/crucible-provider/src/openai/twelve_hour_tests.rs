@@ -20,7 +20,9 @@ use crate::transport::Replay;
 /// 12-hour write per million input tokens, up to 272K input tokens and above:
 /// 2.5x the band's uncached input rate, as the pricing page's "12h write"
 /// column shows for the models it lists.
-const GUIDE_NAMED: [(&str, u64, u64); 8] = [
+const GUIDE_NAMED: [(&str, u64, u64); 10] = [
+    ("gpt-6.2-astra", 20_000_000_000, 40_000_000_000),
+    ("gpt-6.2-sol", 5_000_000_000, 10_000_000_000),
     (ASTRA, 25_000_000_000, 50_000_000_000),
     ("gpt-6.1-sol", 5_000_000_000, 10_000_000_000),
     ("gpt-6.1-terra", 2_500_000_000, 5_000_000_000),

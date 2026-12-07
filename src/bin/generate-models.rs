@@ -68,6 +68,12 @@ use serde_json::Value;
 const OFFERED: &[Offer] = &[
     (
         "anthropic",
+        "claude-fable-5-2",
+        Some("claude-fable-5-2"),
+        None,
+    ),
+    (
+        "anthropic",
         "claude-fable-5-1",
         Some("claude-fable-5-1"),
         None,
@@ -104,13 +110,18 @@ const OFFERED: &[Offer] = &[
         Some("claude-haiku-4-5"),
         None,
     ),
-    // The database says 32,768 output; the vendor's model page (read
-    // 2026-11-05) says 65,536 by default and, "with long decode", up to
-    // 1,048,576. The row takes the database's smaller figure: it costs answer
-    // room and refuses no request.
-    ("google", "gemini-4-argon", Some("gemini-4-argon"), None),
+    // The database says 32,768 output for Carbon; the vendor's model page
+    // (read 2026-12-07) says 65,536. The row takes the database's smaller
+    // figure: it costs answer room and refuses no request.
+    ("google", "gemini-4-carbon", Some("gemini-4-carbon"), None),
+    ("google", "gemini-4-neon", Some("gemini-4-neon"), None),
+    (
+        "google",
+        "gemini-4-hydrogen",
+        Some("gemini-4-hydrogen"),
+        None,
+    ),
     ("google", "gemini-3.8-flash", Some("gemini-3.8-flash"), None),
-    ("google", "gemini-3.7-flash", Some("gemini-3.7-flash"), None),
     ("google", "gemini-3.6-flash", Some("gemini-3.6-flash"), None),
     (
         "google",
@@ -141,6 +152,7 @@ const OFFERED: &[Offer] = &[
     ("deepseek", "deepseek-v4-pro", Some("deepseek-v4-pro"), None),
     ("meta", "muse-wonder-1.0", Some("muse-wonder-1.0"), None),
     ("meta", "muse-spark-1.3", Some("muse-spark-1.3"), None),
+    ("meta", "muse-ember-1.0", Some("muse-ember-1.0"), None),
     (
         "meta",
         "muse-spark-1.3-contributor",
@@ -162,8 +174,11 @@ const OFFERED: &[Offer] = &[
         Some("MiniMax-M3.1-Flash"),
         None,
     ),
+    ("minimax", "MiniMax-M4", Some("MiniMax-M4"), None),
     ("minimax", "MiniMax-M3", Some("MiniMax-M3"), None),
     ("mistral", "mistral-large-4", Some("mistral-large-4"), None),
+    ("openai", "gpt-6.2-astra", Some("gpt-6.2-astra"), None),
+    ("openai", "gpt-6.2-sol", Some("gpt-6.2-sol"), None),
     ("openai", "gpt-6-astra", Some("gpt-6-astra"), None),
     ("openai", "gpt-6.1-sol", Some("gpt-6.1-sol"), None),
     ("openai", "gpt-6.1-terra", Some("gpt-6.1-terra"), None),
@@ -173,12 +188,14 @@ const OFFERED: &[Offer] = &[
     ("openai", "gpt-5.6-terra", Some("gpt-5.6-terra"), None),
     ("openai", "gpt-5.6-luna", Some("gpt-5.6-luna"), None),
     ("openai", "gpt-5.5", Some("gpt-5.5"), None),
+    ("qwen", "qwen4-max", Some("qwen4-max"), None),
     ("qwen", "qwen3.8-max", Some("qwen3.8-max"), None),
     ("qwen", "qwen3.8-flash", Some("qwen3.8-flash"), None),
     ("qwen", "qwen3.7-plus", Some("qwen3.7-plus"), None),
     ("qwen", "qwen3.6-plus", Some("qwen3.6-plus"), None),
     ("xai", "grok-4.7", Some("grok-4.7"), None),
     ("xai", "grok-4.6", Some("grok-4.6"), None),
+    ("zai", "glm-5.4", Some("glm-5.4"), None),
     ("zai", "glm-5.3", Some("glm-5.3"), None),
     ("zai", "glm-5.3-flash", Some("glm-5.3-flash"), None),
     ("zai", "glm-5.2", Some("glm-5.2"), None),
@@ -196,6 +213,26 @@ type Offer = (
 /// Models the drift check has reported and that crucible chose not to offer,
 /// and why, so that a decision once made is not put again every fortnight.
 const PASSED: &[(&str, &str, &str)] = &[
+    (
+        "openai",
+        "gpt-6.2-astra-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6.2-sol-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6-astra-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6.1-sol-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
     (
         "openai",
         "gpt-daybreak-red-latest",
@@ -296,6 +333,16 @@ const PASSED: &[(&str, &str, &str)] = &[
         "zai-glm-5-3",
         "not chosen with Mistral's first model",
     ),
+    (
+        "mistral",
+        "zai-glm-5-4",
+        "Z.ai's model as Mistral resells it; crucible offers it from Z.ai",
+    ),
+    (
+        "zai",
+        "glm-5.3-flashx-legal",
+        "a form of glm-5.3-flashx for legal work, not for coding",
+    ),
 ];
 
 /// Families of a provider crucible offers that it chose not to offer, and why:
@@ -305,6 +352,11 @@ const PASSED: &[(&str, &str, &str)] = &[
 const PASSED_FAMILIES: &[(&str, &str, &str)] = &[
     ("google", "gemini-flash-lite", "not chosen"),
     ("google", "gemma", "not chosen"),
+    (
+        "mistral",
+        "ministral",
+        "not chosen with Mistral's first model",
+    ),
     ("openai", "gpt-codex", "not chosen"),
     ("openai", "gpt-codex-spark", "not chosen"),
     ("openai", "gpt-mini", "not chosen"),
@@ -314,10 +366,41 @@ const PASSED_FAMILIES: &[(&str, &str, &str)] = &[
     ("openai", "o-pro", "not chosen"),
     ("qwen", "deepseek-flash", "not chosen"),
     ("qwen", "glm", "not chosen"),
-    ("qwen", "kimi-k3", "not chosen"),
-    ("qwen", "qwen3.6", "not chosen"),
+    ("qwen", "kimi", "not chosen"),
+    ("qwen", "kimi-pro", "not chosen"),
+    (
+        "qwen",
+        "macaron-tall",
+        "a third party's model Model Studio resells, not Qwen's own",
+    ),
+    (
+        "qwen",
+        "macaron-venti",
+        "a third party's model Model Studio resells, not Qwen's own",
+    ),
+    (
+        "qwen",
+        "qwen",
+        "the open-weight models Model Studio also serves; the max, flash and plus models are offered",
+    ),
     ("xai", "grok-build", "not chosen"),
     ("zai", "glm-air", "not chosen"),
+    ("zai", "glm-turbo", "not chosen"),
+    (
+        "zai",
+        "glmv",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+    (
+        "zai",
+        "glmv-flash",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+    (
+        "zai",
+        "glmv-turbo",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
 ];
 
 /// The provider whose terms name a Preview model by the start of its name, and
@@ -1067,8 +1150,8 @@ mod tests {
     #[test]
     fn all_six_new_model_entries_are_regenerated_under_their_exact_names() {
         for (provider, model) in [
+            ("google", "gemini-4-hydrogen"),
             ("google", "gemini-3.8-flash"),
-            ("google", "gemini-3.7-flash"),
             ("google", "gemini-3.6-flash"),
             ("google", "gemini-3.1-pro-preview"),
             ("anthropic", "claude-fable-5-1"),

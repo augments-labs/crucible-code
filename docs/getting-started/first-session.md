@@ -241,7 +241,7 @@ Words after `/login` narrow the rows: `/login openai` shows OpenAI's two,
 once. `/login anthropic` opens the key box directly, and `/login google` does
 once you have answered whether Google may use what is sent on unpaid quota
 (see [content use](../providers/content-use.md)). Google also
-reads `GEMINI_API_KEY`; for example, select `google/gemini-3.8-flash` in `/model`
+reads `GEMINI_API_KEY`; for example, select `google/gemini-4-hydrogen` in `/model`
 after exporting that variable or storing a key. The key goes into its own
 labelled box, which takes a paste as readily as typing and draws a dot per
 character, never the key. Enter saves it; Enter on an empty box does nothing.

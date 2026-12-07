@@ -1,5 +1,5 @@
-//! Claude Opus 5.5, Claude Sonnet 5.5 and Claude Haiku 5.5: asked the way
-//! Fable 5.1 is, since their thinking is bound to the conversation as its is,
+//! Claude Fable 5.2, Claude Opus 5.5, Claude Sonnet 5.5 and Claude Haiku 5.5:
+//! asked the way Fable 5.1 is, since their thinking is bound to the conversation as its is,
 //! and cached and priced at their own reviewed figures, Haiku 5.5's at two,
 //! split by the length of the prompt.
 
@@ -12,7 +12,12 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-const NEWER: [&str; 3] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+const NEWER: [&str; 4] = [
+    "claude-fable-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+];
 
 /// A signed answer with a call in it, as the stream sends one.
 fn answering() -> String {
@@ -271,6 +276,50 @@ fn haiku_5_5_pays_its_long_prices_once_its_prompt_is_over_100_000_tokens() {
         priced(64_000, Ephemeral, PricingDate::new(2026, 10, 15)),
         None
     );
+}
+
+#[test]
+fn fable_5_2_is_priced_and_fast_at_its_own_rates_from_the_day_its_pages_were_read() {
+    use PromptCacheRetentionClass::{Ephemeral, Extended};
+    let (provider, _) = provider("");
+    let fable = "claude-fable-5-2";
+    let priced = |retention, at| {
+        provider
+            .prompt_cache_pricing(
+                fable,
+                Some(fable),
+                Some(400_000),
+                crucible_models::PromptCachePricedRetention::NotSelected(retention),
+                at,
+            )
+            .unwrap()
+            .map(|price| (price.version().to_owned(), price.rates()))
+    };
+    let reviewed = PricingDate::new(2026, 12, 7);
+
+    assert_eq!(
+        priced(Ephemeral, reviewed),
+        Some((
+            "anthropic-direct-5m-2026-12-07".to_owned(),
+            anthropic_rates(8_000_000_000, 200_000_000, 10_000_000_000, 40_000_000_000)
+        ))
+    );
+    assert_eq!(
+        priced(Extended, reviewed),
+        Some((
+            "anthropic-direct-1h-2026-12-07".to_owned(),
+            anthropic_rates(8_000_000_000, 200_000_000, 16_000_000_000, 40_000_000_000)
+        ))
+    );
+    assert_eq!(priced(Ephemeral, PricingDate::new(2026, 12, 6)), None);
+    assert_eq!(
+        provider.prompt_cache_capabilities(fable).support(),
+        crucible_types::PromptCacheSupport::Supported
+    );
+    let FastForm::Field(cost) = Anthropic::fast_at_vendor(fable) else {
+        panic!("Fable 5.2 has a fast form")
+    };
+    assert_eq!(cost.price, "$16 / $80 per million input / output tokens");
 }
 
 #[test]

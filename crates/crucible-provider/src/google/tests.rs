@@ -175,7 +175,6 @@ fn google_cache_and_prices_use_exact_model_date_and_long_context_tiers() {
     let now = PricingDate::new(2026, 9, 6);
     for model in [
         "gemini-3.8-flash",
-        "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-3.1-pro-preview",
     ] {
@@ -281,75 +280,80 @@ fn google_cache_and_prices_use_exact_model_date_and_long_context_tiers() {
     );
 }
 #[test]
-fn argon_is_implicit_only_and_priced_in_two_steps_with_the_change_on_2026_12_01() {
+fn gemini_4_is_implicit_only_and_priced_from_the_day_its_page_was_read() {
     use crucible_models::{PriceRate, UsageRate};
     use crucible_types::{PricingDate, PromptCacheMechanism, PromptCacheRetentionClass};
     let (provider, _) = provider(200, ANSWER);
     let retention = PromptCacheRetentionClass::ProviderDefault;
-    let model = "gemini-4-argon";
-    let caps = provider.prompt_cache_capabilities(model);
-    assert_eq!(caps.mechanisms().len(), 1);
-    assert_eq!(
-        caps.mechanisms().first().unwrap().mechanism(),
-        PromptCacheMechanism::AutomaticPrefix
-    );
-    assert_eq!(
-        caps.mechanisms().first().unwrap().minimum_prefix_tokens(),
-        4096
-    );
-    for (date, input, read, output) in [
+    for (model, input, read, output) in [
         (
-            PricingDate::new(2026, 11, 30),
-            2_000_000_000,
-            100_000_000,
-            10_000_000_000,
-        ),
-        (
-            PricingDate::new(2026, 12, 1),
+            "gemini-4-carbon",
             4_000_000_000,
             200_000_000,
             20_000_000_000,
         ),
+        ("gemini-4-neon", 3_000_000_000, 150_000_000, 15_000_000_000),
+        (
+            "gemini-4-hydrogen",
+            1_500_000_000,
+            75_000_000,
+            7_500_000_000,
+        ),
     ] {
-        let price = provider
-            .prompt_cache_pricing(
-                model,
-                Some(model),
-                Some(500_000),
-                crucible_models::PromptCachePricedRetention::NotSelected(retention),
-                date,
-            )
-            .unwrap()
-            .unwrap();
+        let caps = provider.prompt_cache_capabilities(model);
+        assert_eq!(caps.mechanisms().len(), 1);
         assert_eq!(
-            price.rates().uncached_input,
-            UsageRate::priced(PriceRate::per_million(input)),
-            "{date:?}"
+            caps.mechanisms().first().unwrap().mechanism(),
+            PromptCacheMechanism::AutomaticPrefix
         );
         assert_eq!(
-            price.rates().cache_read,
-            UsageRate::priced(PriceRate::per_million(read)),
-            "{date:?}"
+            caps.mechanisms().first().unwrap().minimum_prefix_tokens(),
+            4096
         );
-        assert_eq!(
-            price.rates().output,
-            UsageRate::priced(PriceRate::per_million(output)),
-            "{date:?}"
+        for (date, tokens) in [
+            (PricingDate::new(2026, 12, 7), 5000),
+            (PricingDate::new(2027, 6, 1), 900_000),
+        ] {
+            let price = provider
+                .prompt_cache_pricing(
+                    model,
+                    Some(model),
+                    Some(tokens),
+                    crucible_models::PromptCachePricedRetention::NotSelected(retention),
+                    date,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                price.rates().uncached_input,
+                UsageRate::priced(PriceRate::per_million(input)),
+                "{model} {date:?}"
+            );
+            assert_eq!(
+                price.rates().cache_read,
+                UsageRate::priced(PriceRate::per_million(read)),
+                "{model} {date:?}"
+            );
+            assert_eq!(
+                price.rates().output,
+                UsageRate::priced(PriceRate::per_million(output)),
+                "{model} {date:?}"
+            );
+        }
+        assert!(
+            provider
+                .prompt_cache_pricing(
+                    model,
+                    Some(model),
+                    Some(5000),
+                    crucible_models::PromptCachePricedRetention::NotSelected(retention),
+                    PricingDate::new(2026, 12, 6)
+                )
+                .unwrap()
+                .is_none(),
+            "no price is taken for a day before {model}'s page was read"
         );
     }
-    assert!(
-        provider
-            .prompt_cache_pricing(
-                model,
-                Some(model),
-                Some(5000),
-                crucible_models::PromptCachePricedRetention::NotSelected(retention),
-                PricingDate::new(2026, 11, 4)
-            )
-            .unwrap()
-            .is_none(),
-        "no price is taken for a day before the page was read"
-    );
 }
 
 #[test]

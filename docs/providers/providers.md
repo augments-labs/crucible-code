@@ -167,25 +167,27 @@ This build serves twelve providers. The name in the first column is what
 
 | Provider | Vendor | Models and their rungs | Variable |
 | --- | --- | --- | --- |
-| `anthropic` | Anthropic | `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`: all five; `claude-haiku-4-5`: none | `ANTHROPIC_API_KEY` |
+| `anthropic` | Anthropic | `claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`: all five; `claude-haiku-4-5`: none | `ANTHROPIC_API_KEY` |
 | `deepseek` | DeepSeek | `deepseek-flash`, `deepseek-v4-pro`: low, high, max | `DEEPSEEK_API_KEY` |
-| `google` | Google | `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview`: low, medium, high | `GEMINI_API_KEY` |
-| `meta` | Meta | `muse-wonder-1.0`, `muse-spark-1.3`: all five; `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor`: low, medium, high, xhigh | `META_API_KEY` |
+| `google` | Google | `gemini-4-neon`, `gemini-4-hydrogen`: low, medium, high, xhigh; `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview`: low, medium, high | `GEMINI_API_KEY` |
+| `meta` | Meta | `muse-wonder-1.0`, `muse-spark-1.3`, `muse-ember-1.0`: all five; `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor`: low, medium, high, xhigh | `META_API_KEY` |
 | `mimo` | MiMo | `mimo-v2.6-pro`, `mimo-v2.6-flash`: none | `MIMO_API_KEY` |
-| `minimax` | MiniMax | `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
+| `minimax` | MiniMax | `MiniMax-M4`, `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
 | `mistral` | Mistral | `mistral-large-4`: low, medium, high | `MISTRAL_API_KEY` |
 | `moonshot` | MoonshotAI | `k3.1-pro`, `k3.1-pro-highspeed`, `k3`, `k3-256k`, `kimi-for-coding`, `kimi-for-coding-highspeed`: low, high, max | `MOONSHOT_API_KEY` |
-| `openai` | OpenAI | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
-| `qwen` | Qwen | `qwen3.8-max`, `qwen3.8-flash`: low, medium, xhigh; `qwen3.7-plus`, `qwen3.6-plus`: none | `DASHSCOPE_API_KEY` |
+| `openai` | OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
+| `qwen` | Qwen | `qwen4-max`: low, high, xhigh; `qwen3.8-max`, `qwen3.8-flash`: low, medium, xhigh; `qwen3.7-plus`, `qwen3.6-plus`: none | `DASHSCOPE_API_KEY` |
 | `xai` | xAI | `grok-4.7`, `grok-4.6`: low, medium, high, xhigh | `XAI_API_KEY` |
-| `zai` | Z.ai | `glm-5.3`, `glm-5.3-flash`: low, high, max; `glm-5.2`: high, max | `ZAI_API_KEY` |
+| `zai` | Z.ai | `glm-5.4`, `glm-5.3`, `glm-5.3-flash`: low, high, max; `glm-5.2`: high, max | `ZAI_API_KEY` |
 
 The two Meta models whose names end in `-contributor` are cheaper because Meta
 may train on what is sent to them; crucible asks before the first one is
-chosen or sent to, and the standard three are not asked about. `muse-wonder-1.0`
+chosen or sent to, and the standard four are not asked about. `muse-wonder-1.0`
 costs $4 per million input tokens, $0.20 cached and $20 output, against
 $1.25, $0.15 and $4.25 for `muse-spark-1.3` (Meta's pricing page, read 5 Nov
-2026). `muse-wonder-full-1.0`, which Meta serves only inside Muse Code on its
+2026). `muse-ember-1.0`, the smallest, costs $0.10, $0.004 and $0.50 for a
+prompt up to 200,000 tokens and $0.30, $0.012 and $1.50 above it, and answers
+in up to 524,288 tokens (Meta's pricing and models pages, read 7 Dec 2026). `muse-wonder-full-1.0`, which Meta serves only inside Muse Code on its
 Power and Maximum plans, is not offered; `max` on `muse-wonder-1.0` does not
 select it. See [content
 use](content-use.md).
@@ -285,11 +287,11 @@ choice that asks least of it, and this says which fact it was.
 
 - **Meta.** Web search through `web_search`, and no fetch: Meta serves none.
   Provider-managed caching. No fast form: Meta's `service_tier` field has no
-  stated price, speed or behaviour. `max` is offered on `muse-wonder-1.0` and
-  `muse-spark-1.3`, where Meta's reasoning page says it is supported, and not
+  stated price, speed or behaviour. `max` is offered on `muse-wonder-1.0`,
+  `muse-spark-1.3` and `muse-ember-1.0`, where Meta's reasoning page says it is supported, and not
   on the contributor models, where the same page says it is not available.
   Meta's smallest cached prefix is published for no model, `muse-wonder-1.0`
-  included, so the 1,024-token floor the wire's other vendors share is assumed.
+  and `muse-ember-1.0` included, so the 1,024-token floor the wire's other vendors share is assumed.
   What a failed `web_search` call carries is not documented.
 - **xAI.** Web search through `web_search`, and no fetch: xAI's search item
   documents no action that opens one page. Provider-managed caching. No fast
@@ -310,22 +312,30 @@ choice that asks least of it, and this says which fact it was.
   `glm-5.3-flashx` is refused. Z.ai's and Zhipu's API terms forbid using the
   service through unauthorised third-party software, without saying whether a
   client sending your own key is that; accepting those terms is yours.
-- **Qwen.** No web tool: its pages disagree on whether these four models take
+  `glm-5.4`, Z.ai's newest flagship, is the default: it costs what `glm-5.3`
+  does, $1.40 input, $0.26 cached and $4.40 output per million tokens, read on
+  7 Dec 2026, and unlike `glm-5.3` it reads pictures, video and files.
+- **Qwen.** No web tool: its pages disagree on whether these models take
   search on Chat Completions. Provider-managed caching; caching at the plan
   addresses is not documented. No fast form: no source shows how
   `qwen3.8-max-prime` is refused or reported. Whether the plan addresses
   honour a rung is not documented; crucible offers the 3.8 models' rungs
-  there as on a key.
+  there as on a key. `qwen4-max` takes `low`, `high` and `xhigh`: Qwen answers
+  `medium` as `high` and `max` as `xhigh`, so those two are not offered. It
+  costs $1.50 input and $4.50 output per million tokens on the international
+  site, read on 7 Dec 2026; the default stays `qwen3.7-plus`.
 - **MiMo.** No web tool: MiMo's search must be switched on in its console,
   and no source shows how a request is refused where it is not. Provider-managed
   caching. No fast form: no source shows how `mimo-v2.6-pro-ultraspeed` is
   refused or reported. Xiaomi's agreement forbids tools it has not authorised,
   without saying what that covers; accepting those terms is yours.
 - **MiniMax.** No web tool on Chat Completions. Provider-managed caching from
-  512 input tokens. `MiniMax-M3.1-Flash` takes every rung and cannot be run
-  without thinking: MiniMax answers `thinking` disabled or effort `none` with a
-  400, which crucible never sends. It is priced at $0.15 input, $0.60 output
-  and $0.015 cache read per million tokens, read on 5 Nov 2026. No fast form:
+  512 input tokens. `MiniMax-M4` and `MiniMax-M3.1-Flash` take every rung and
+  cannot be run without thinking: MiniMax answers `thinking` disabled or effort
+  `none` with a 400, which crucible never sends. `MiniMax-M4` is priced at
+  $0.80 input, $3.10 output and $0.05 cache read per million tokens, read on
+  7 Dec 2026, and answers in up to 262,144 tokens; `MiniMax-M3.1-Flash` at
+  $0.15, $0.60 and $0.015, read on 5 Nov 2026. No fast form:
   no source shows how the priority tier of `MiniMax-M3` is refused, or how a
   Chat Completions answer says which served it. MiniMax's reference and guide
   name different fields for the reasoning it sends back.
@@ -479,23 +489,27 @@ current effort first. Nothing is silently mapped to a different rung.
 
 | Provider | Exact model name | Offered effort |
 | --- | --- | --- |
-| Google | `gemini-4-argon` | low, medium, high |
+| Google | `gemini-4-carbon` | low, medium, high |
+| Google | `gemini-4-neon` | low, medium, high, xhigh |
+| Google | `gemini-4-hydrogen` | low, medium, high, xhigh |
 | Google | `gemini-3.8-flash` | low, medium, high |
-| Google | `gemini-3.7-flash` | low, medium, high |
 | Google | `gemini-3.6-flash` | low, medium, high |
 | Google | `gemini-3.1-pro-preview` | low, medium, high |
+| Anthropic | `claude-fable-5-2` | low, medium, high, xhigh, max |
 | Anthropic | `claude-fable-5-1` | low, medium, high, xhigh, max |
 | Anthropic | `claude-opus-5-5` | low, medium, high, xhigh, max |
 | Anthropic | `claude-sonnet-5-5` | low, medium, high, xhigh, max |
 | Anthropic | `claude-haiku-5-5` | low, medium, high, xhigh, max |
+| OpenAI | `gpt-6.2-astra` | low, medium, high, xhigh, max |
+| OpenAI | `gpt-6.2-sol` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6-astra` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6.1-sol` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6.1-terra` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6-sol` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6-luna` | low, medium, high, xhigh, max |
 
-No configured effort means no effort field. Opus 5.5, Sonnet 5.5 and Haiku 5.5
-are asked, and their thinking kept and replayed, as Fable 5.1's is. Fable 5.1
+No configured effort means no effort field. Fable 5.2, Opus 5.5, Sonnet 5.5 and
+Haiku 5.5 are asked, and their thinking kept and replayed, as Fable 5.1's is. Fable 5.1
 still uses adaptive thinking, including the documented preserved-thinking and per-message effort
 controls. Preserved thinking requires a compatible Anthropic workspace data
 retention setting; consult [Anthropic's preserved-thinking guide](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking).
@@ -506,6 +520,15 @@ documented effort updates are kept at their original user-message boundaries;
 when an unset effort or unsupported boundary cannot be represented by that
 mechanism, Crucible uses ordinary request-level effort instead of inventing a
 default. See [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning).
+
+`gpt-6.2-astra` and `gpt-6.2-sol` (read 7 Dec 2026) take a window of 1,050,000
+tokens, of which 922,000 may be input, and answer with up to 128,000. OpenAI's
+pages say GPT-6.2 refuses the `none` effort and state no other rung; crucible
+offers it GPT-6.1 Sol's five, as the model database lists them. OpenAI's
+default stays `gpt-6.1-sol`: GPT-6.2 moves top-level instructions after the
+input and bills them uncached on every request, and crucible sends its system
+prompt as those instructions, so a session on GPT-6.2 pays full price for it
+each turn.
 
 ## Keys
 
@@ -570,7 +593,7 @@ time or broke off after the bound had filled ends in
 ` [cut: crucible stopped reading here]`, because whether that one had more to
 come usually cannot be told. Either way the end of what was kept is dropped
 wherever that end begins a key, since a cut can land in the middle of one.
-Google, Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and Astra answer every
+Google, Fable 5.2, Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and Astra answer every
 refusal with a sentence of crucible's own instead.
 
 The exact key crucible sent is removed from a log line, an error message, a
@@ -744,15 +767,18 @@ with `stream:true`, `store:false`, and local input history, never
 Interactions endpoint, not a base path to which Crucible appends a route.
 See [Google's Interactions documentation](https://ai.google.dev/gemini-api/docs/interactions-overview).
 
-`gemini-4-argon` (read 5 Nov 2026) takes a window of 1,048,576 tokens. Google's
-model page gives its output as "65,536" by default and "up to 1,048,576 (with
-long decode)"; crucible states 32,768, the figure of the model database it is
-built from, which is smaller than Google's and so costs answer room but refuses
-no request. Google's pricing page says "Gemini 4 Argon is not available on the
-Free tier": it needs a paid key. Its Standard price is $2.00 input and $10.00
-output per million tokens through 30 Nov 2026, and $4.00 and $20.00 from
-1 Dec 2026. Google lists its product-improvement use of paid-tier content as
-"No".
+`gemini-4-hydrogen` is Google's default model. The Gemini 4 models (read
+7 Dec 2026) each take a window of 1,048,576 tokens and answer with up to 65,536;
+for `gemini-4-carbon` crucible states 32,768, the figure of the model database
+it is built from, which is smaller than Google's and so costs answer room but
+refuses no request. Google's thinking page gives Neon and Hydrogen an `xhigh`
+level above `high`, and Carbon none; none of them takes `max`, and crucible
+refuses a rung a model does not take before anything is sent. Their Standard
+prices per million tokens are $1.50 input and $7.50 output for Hydrogen, $3.00
+and $15.00 for Neon, and $4.00 and $20.00 for Carbon. Only Hydrogen has a free
+tier; Neon and Carbon need a paid key. Gemini 4 Argon and Gemini 3.7 Flash are
+no longer offered: Google deprecated them, and sends their requests to Carbon
+and to Gemini 3.8 Flash.
 
 Moonshot authorization and model requests identify the host truthfully as
 crucible with a stable protected device id.

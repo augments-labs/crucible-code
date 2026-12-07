@@ -52,6 +52,16 @@ pub(crate) const FACTS: &[Facts] = &[
     },
     Facts {
         provider: "anthropic",
+        model: "claude-fable-5-2",
+        window: 1_000_000,
+        output: 128_000,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf),
+    },
+    Facts {
+        provider: "anthropic",
         model: "claude-haiku-4-5",
         window: 200_000,
         output: 64_000,
@@ -152,18 +162,6 @@ pub(crate) const FACTS: &[Facts] = &[
     },
     Facts {
         provider: "google",
-        model: "gemini-3.7-flash",
-        window: 1_048_576,
-        output: 65_536,
-        accepts: Modalities::empty()
-            .insert(Modality::Text)
-            .insert(Modality::Image)
-            .insert(Modality::Pdf)
-            .insert(Modality::Video)
-            .insert(Modality::Audio),
-    },
-    Facts {
-        provider: "google",
         model: "gemini-3.8-flash",
         window: 1_048_576,
         output: 65_536,
@@ -176,9 +174,45 @@ pub(crate) const FACTS: &[Facts] = &[
     },
     Facts {
         provider: "google",
-        model: "gemini-4-argon",
+        model: "gemini-4-carbon",
         window: 1_048_576,
         output: 32_768,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video)
+            .insert(Modality::Audio),
+    },
+    Facts {
+        provider: "google",
+        model: "gemini-4-hydrogen",
+        window: 1_048_576,
+        output: 65_536,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video)
+            .insert(Modality::Audio),
+    },
+    Facts {
+        provider: "google",
+        model: "gemini-4-neon",
+        window: 1_048_576,
+        output: 65_536,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video)
+            .insert(Modality::Audio),
+    },
+    Facts {
+        provider: "meta",
+        model: "muse-ember-1.0",
+        window: 1_048_576,
+        output: 524_288,
         accepts: Modalities::empty()
             .insert(Modality::Text)
             .insert(Modality::Image)
@@ -287,6 +321,15 @@ pub(crate) const FACTS: &[Facts] = &[
             .insert(Modality::Text)
             .insert(Modality::Image)
             .insert(Modality::Video),
+    },
+    Facts {
+        provider: "minimax",
+        model: "MiniMax-M4",
+        window: 1_000_000,
+        output: 262_144,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image),
     },
     Facts {
         provider: "mistral",
@@ -449,6 +492,26 @@ pub(crate) const FACTS: &[Facts] = &[
             .insert(Modality::Pdf),
     },
     Facts {
+        provider: "openai",
+        model: "gpt-6.2-astra",
+        window: 922_000,
+        output: 128_000,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf),
+    },
+    Facts {
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        window: 922_000,
+        output: 128_000,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf),
+    },
+    Facts {
         provider: "qwen",
         model: "qwen3.6-plus",
         window: 1_000_000,
@@ -483,6 +546,17 @@ pub(crate) const FACTS: &[Facts] = &[
         model: "qwen3.8-max",
         window: 1_000_000,
         output: 131_072,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video),
+    },
+    Facts {
+        provider: "qwen",
+        model: "qwen4-max",
+        window: 1_000_000,
+        output: 262_144,
         accepts: Modalities::empty()
             .insert(Modality::Text)
             .insert(Modality::Image)
@@ -526,6 +600,17 @@ pub(crate) const FACTS: &[Facts] = &[
     Facts {
         provider: "zai",
         model: "glm-5.3-flash",
+        window: 1_000_000,
+        output: 131_072,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video),
+    },
+    Facts {
+        provider: "zai",
+        model: "glm-5.4",
         window: 1_000_000,
         output: 131_072,
         accepts: Modalities::empty()

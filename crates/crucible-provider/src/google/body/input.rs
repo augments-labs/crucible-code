@@ -133,16 +133,19 @@ fn compatible(state: &ProviderContinuation, scope: ContinuationScope, model: &st
         && replay_model(model)
 }
 
-/// These models share the reviewed Interactions step contract; Google's
-/// thinking page (read 2026-11-05) gives `gemini-4-argon` the same thought
-/// steps and signatures as the others. Other names use neutral history rather
+/// These models share the reviewed Interactions step contract. Google's
+/// thinking page (read 2026-12-07) gives the Gemini 4 models the same thought
+/// steps and signatures as the others, and says that when switching models
+/// within a session the previous model's thought blocks are still resent and
+/// "the backend manages compatibility". Other names use neutral history rather
 /// than inheriting signed-state compatibility by spelling.
 fn replay_model(model: &str) -> bool {
     matches!(
         model,
-        "gemini-4-argon"
+        "gemini-4-carbon"
+            | "gemini-4-neon"
+            | "gemini-4-hydrogen"
             | "gemini-3.8-flash"
-            | "gemini-3.7-flash"
             | "gemini-3.6-flash"
             | "gemini-3.1-pro-preview"
     )
