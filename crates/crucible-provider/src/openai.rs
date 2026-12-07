@@ -697,6 +697,12 @@ fn price(route: Option<Serving>, asked: Priced<'_>) -> Option<PromptCachePricing
         }
     };
     let (reviewed, short_version, long_version) = match twelve_hours {
+        // GPT-6.2's 12-hour write was read with its pages, after the guide's.
+        Some(_) if matches!(model, ASTRA_62 | SOL_62) => (
+            GPT_62_REVIEWED,
+            "openai-standard-12h-short-2026-12-07",
+            "openai-standard-12h-long-2026-12-07",
+        ),
         Some(_) => (
             TWELVE_HOUR_REVIEWED.max(price_review(model).0),
             "openai-standard-12h-short-2026-11-11",
