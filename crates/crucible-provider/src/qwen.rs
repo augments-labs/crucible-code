@@ -56,6 +56,15 @@ const CACHE: PromptCacheProvenance = PromptCacheProvenance::new(
     "qwen-prompt-cache-2026-10-01",
 );
 
+/// What the vendor's cache is read from for `qwen4-max`, whose model page
+/// lists both kinds of cache and whose context cache page gives it the same
+/// 1,024-token floor.
+const QWEN_4_CACHE: PromptCacheProvenance = PromptCacheProvenance::new(
+    "https://www.alibabacloud.com/help/en/model-studio/context-cache",
+    "2026-12-07",
+    "qwen-prompt-cache-2026-12-07",
+);
+
 /// Qwen's dialect of Chat Completions.
 #[derive(Debug)]
 pub struct QwenChat;
@@ -87,10 +96,11 @@ impl Dialect for QwenChat {
     }
 
     fn reasoning(model: &str) -> Reasoning {
-        // The 3.8 models keep the earlier turns' reasoning by default and
-        // read it back on each answer; the vendor answers a request without
-        // it all the same, so it goes back only where it was kept.
-        if model.starts_with("qwen3.8-") {
+        // The 3.8 models and `qwen4-max` keep the earlier turns' reasoning by
+        // default and read it back on each answer; the vendor answers a
+        // request without it all the same, so it goes back only where it was
+        // kept.
+        if model.starts_with("qwen3.8-") || model == "qwen4-max" {
             Reasoning::Returned
         } else {
             Reasoning::Unread
@@ -120,6 +130,9 @@ impl Dialect for QwenChat {
     }
 
     fn prompt_cache(model: &str) -> PromptCacheCapabilities {
+        if model == "qwen4-max" {
+            return crate::completions::automatic("qwen4-max", QWEN_4_CACHE, 1_024);
+        }
         let revision = match model {
             "qwen3.8-max" => "qwen3.8-max",
             "qwen3.8-flash" => "qwen3.8-flash",

@@ -286,8 +286,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Qwen::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-10-16",
+        reviewed: "2026-12-07",
         models: &[
+            Model::new("qwen4-max", QWEN_4),
             Model::new("qwen3.8-max", QWEN),
             Model::new("qwen3.8-flash", QWEN),
             Model::new("qwen3.7-plus", NONE),
@@ -965,6 +966,10 @@ const UP_TO_XHIGH: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High, Effo
 
 /// The three rungs Qwen's 3.8 models serve.
 const QWEN: &[Effort] = &[Effort::Low, Effort::Medium, Effort::Xhigh];
+
+/// The three rungs `qwen4-max` serves: `medium` is answered as `high` and
+/// `max` as `xhigh` rather than refused, and so are not offered.
+const QWEN_4: &[Effort] = &[Effort::Low, Effort::High, Effort::Xhigh];
 
 /// What a model that takes none at all is written with.
 ///

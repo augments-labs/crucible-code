@@ -31,6 +31,7 @@ fn every_model_whose_reasoning_goes_back_is_of_a_dialect_that_keeps_it() {
         "kimi-for-coding-highspeed",
     ]);
     agrees::<crate::qwen::QwenChat>(&[
+        "qwen4-max",
         "qwen3.8-max",
         "qwen3.8-flash",
         "qwen3.7-plus",

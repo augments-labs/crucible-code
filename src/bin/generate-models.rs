@@ -188,6 +188,7 @@ const OFFERED: &[Offer] = &[
     ("openai", "gpt-5.6-terra", Some("gpt-5.6-terra"), None),
     ("openai", "gpt-5.6-luna", Some("gpt-5.6-luna"), None),
     ("openai", "gpt-5.5", Some("gpt-5.5"), None),
+    ("qwen", "qwen4-max", Some("qwen4-max"), None),
     ("qwen", "qwen3.8-max", Some("qwen3.8-max"), None),
     ("qwen", "qwen3.8-flash", Some("qwen3.8-flash"), None),
     ("qwen", "qwen3.7-plus", Some("qwen3.7-plus"), None),

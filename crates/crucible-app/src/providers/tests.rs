@@ -645,6 +645,10 @@ fn requested_models_have_exact_limits_and_supported_effort_ladders() {
     // The database's output for `MiniMax-M3`; the vendor's pages state none.
     let m3 = facts("minimax", "MiniMax-M3").expect("reviewed model facts");
     assert_eq!((m3.window, m3.output), (1_000_000, 524_288));
+    // `qwen4-max` answers in up to 262,144 tokens with thinking on, which it
+    // always is here; its rungs are held with the other Qwen models'.
+    let qwen = facts("qwen", "qwen4-max").expect("reviewed model facts");
+    assert_eq!((qwen.window, qwen.output), (1_000_000, 262_144));
 }
 
 #[test]
@@ -869,7 +873,7 @@ fn the_models_table_gives_a_pdf_to_the_models_whose_vendors_read_one() {
             "anthropic" | "google" | "meta" | "openai" | "xai"
         ) || matches!(
             facts.model,
-            "glm-5.3-flash" | "mistral-large-4" | "qwen3.8-max"
+            "glm-5.3-flash" | "mistral-large-4" | "qwen4-max" | "qwen3.8-max"
         );
         assert_eq!(
             facts.accepts.contains(Modality::Pdf),
@@ -1703,6 +1707,7 @@ fn every_model_of_a_new_vendor_serves_the_rungs_its_reference_names() {
         ("zai", "glm-5.3", &[Low, High, Max][..]),
         ("zai", "glm-5.3-flash", &[Low, High, Max][..]),
         ("zai", "glm-5.2", &[High, Max][..]),
+        ("qwen", "qwen4-max", &[Low, High, Xhigh][..]),
         ("qwen", "qwen3.8-max", &[Low, Medium, Xhigh][..]),
         ("qwen", "qwen3.8-flash", &[Low, Medium, Xhigh][..]),
         ("qwen", "qwen3.7-plus", &[][..]),

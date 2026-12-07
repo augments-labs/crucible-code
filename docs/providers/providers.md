@@ -176,7 +176,7 @@ This build serves twelve providers. The name in the first column is what
 | `mistral` | Mistral | `mistral-large-4`: low, medium, high | `MISTRAL_API_KEY` |
 | `moonshot` | MoonshotAI | `k3.1-pro`, `k3.1-pro-highspeed`, `k3`, `k3-256k`, `kimi-for-coding`, `kimi-for-coding-highspeed`: low, high, max | `MOONSHOT_API_KEY` |
 | `openai` | OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
-| `qwen` | Qwen | `qwen3.8-max`, `qwen3.8-flash`: low, medium, xhigh; `qwen3.7-plus`, `qwen3.6-plus`: none | `DASHSCOPE_API_KEY` |
+| `qwen` | Qwen | `qwen4-max`: low, high, xhigh; `qwen3.8-max`, `qwen3.8-flash`: low, medium, xhigh; `qwen3.7-plus`, `qwen3.6-plus`: none | `DASHSCOPE_API_KEY` |
 | `xai` | xAI | `grok-4.7`, `grok-4.6`: low, medium, high, xhigh | `XAI_API_KEY` |
 | `zai` | Z.ai | `glm-5.3`, `glm-5.3-flash`: low, high, max; `glm-5.2`: high, max | `ZAI_API_KEY` |
 
@@ -312,12 +312,15 @@ choice that asks least of it, and this says which fact it was.
   `glm-5.3-flashx` is refused. Z.ai's and Zhipu's API terms forbid using the
   service through unauthorised third-party software, without saying whether a
   client sending your own key is that; accepting those terms is yours.
-- **Qwen.** No web tool: its pages disagree on whether these four models take
+- **Qwen.** No web tool: its pages disagree on whether these models take
   search on Chat Completions. Provider-managed caching; caching at the plan
   addresses is not documented. No fast form: no source shows how
   `qwen3.8-max-prime` is refused or reported. Whether the plan addresses
   honour a rung is not documented; crucible offers the 3.8 models' rungs
-  there as on a key.
+  there as on a key. `qwen4-max` takes `low`, `high` and `xhigh`: Qwen answers
+  `medium` as `high` and `max` as `xhigh`, so those two are not offered. It
+  costs $1.50 input and $4.50 output per million tokens on the international
+  site, read on 7 Dec 2026; the default stays `qwen3.7-plus`.
 - **MiMo.** No web tool: MiMo's search must be switched on in its console,
   and no source shows how a request is refused where it is not. Provider-managed
   caching. No fast form: no source shows how `mimo-v2.6-pro-ultraspeed` is

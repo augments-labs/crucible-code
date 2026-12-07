@@ -553,6 +553,17 @@ pub(crate) const FACTS: &[Facts] = &[
             .insert(Modality::Video),
     },
     Facts {
+        provider: "qwen",
+        model: "qwen4-max",
+        window: 1_000_000,
+        output: 262_144,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video),
+    },
+    Facts {
         provider: "xai",
         model: "grok-4.6",
         window: 500_000,
