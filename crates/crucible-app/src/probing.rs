@@ -1,10 +1,13 @@
 //! What the agent catalog's intake records of an agent by starting it once.
 //!
 //! [`probe`] starts the program an entry lists, from the directory its release
-//! was unpacked into, through `launching::probing`: the sandbox
-//! required, the network closed and that directory read-only. It sends the one
-//! `initialize` a client sends and keeps what comes back as JSON the
-//! intake can compare from run to run: whether the sandbox closed the network,
+//! was unpacked into, through `launching::probing`: the sandbox required, the
+//! network closed and that directory read-only. The intake's own run takes its
+//! [`Mode`] from [`Mode::of`], whatever the sandbox setting says; a registry
+//! install takes it from [`Mode::under`], which with the sandbox setting off
+//! starts the program as a plain local process. It sends the one `initialize`
+//! a client sends and keeps what comes back as JSON the intake can compare
+//! from run to run: whether the sandbox closed the network or was off,
 //! the `agentInfo` the agent gave, each sign-in method with its kind and, for a
 //! terminal method, the command, arguments and environment it names and
 //! whether it says it needs a real terminal, the capabilities, and that the
@@ -22,11 +25,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crucible_config::Settings;
 use crucible_execution::{Failure, Text, TurnRequest};
-use crucible_external_harnesses::acp::Acp;
 use crucible_external_harnesses::catalog::{CatalogError, Entry, INDEX_BYTES};
 use crucible_external_harnesses::{Account, Act, Dialect, Ran, Reading, Request, Shape, Told};
-use crucible_sandbox::SandboxService;
+use crucible_sandbox::{
+    SandboxFilesystemAccess, SandboxFilesystemProvenance, SandboxFilesystemRule,
+    SandboxNetworkPolicy, SandboxPolicy, SandboxPolicyError, SandboxResourceLimits, SandboxService,
+};
 use crucible_sandbox_local::LocalSandbox;
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
@@ -40,10 +46,10 @@ use crate::services::{Unfinished, serving};
 pub const BOUND: Duration = Duration::from_secs(30);
 
 /// The most bytes any one text of the agent's answer keeps.
-const TEXT_BYTES: usize = 256;
+pub(crate) const TEXT_BYTES: usize = 256;
 
 /// The most sign-in methods, arguments to one, and variables of one, kept.
-const ITEMS: usize = 16;
+pub(crate) const ITEMS: usize = 16;
 
 /// The most bytes of the agent's capabilities kept, as JSON.
 const CAPABILITY_BYTES: usize = 4096;
@@ -94,18 +100,33 @@ pub enum Unprobed {
     Unfinished(#[from] Unfinished),
 }
 
-/// How the program is held in: by the sandbox, or, on a runner to be thrown
-/// away, not at all.
+/// How the program is held in: by the sandbox, not at all on a runner to be
+/// thrown away, or not at all because the sandbox setting is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mode {
-    /// Whether the program may be started where the sandbox cannot close the
-    /// network.
-    unconfined: bool,
+    /// Which of the three.
+    confinement: Confinement,
+}
+
+/// How a probe's program is held in, as a [`Mode`] says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Confinement {
+    /// The sandbox is on and required: where it cannot close the network
+    /// nothing is started.
+    Required,
+    /// The sandbox is on, and where it cannot close the network the program is
+    /// started without it, as a disposable runner may ask.
+    Disposable,
+    /// The sandbox setting is off: the program is started as a plain local
+    /// process.
+    Off,
 }
 
 impl Mode {
     /// The sandbox is required.
-    pub const CONFINED: Self = Self { unconfined: false };
+    pub const CONFINED: Self = Self {
+        confinement: Confinement::Required,
+    };
 
     /// The mode `unconfined` asks for, as the environment `lookup` reads
     /// allows: starting the program without the sandbox is allowed only where
@@ -119,10 +140,42 @@ impl Mode {
         unconfined: bool,
         lookup: &dyn Fn(&str) -> Option<OsString>,
     ) -> Result<Self, Unprobed> {
-        if unconfined && lookup("CI").as_deref() != Some(std::ffi::OsStr::new("true")) {
+        if !unconfined {
+            return Ok(Self::CONFINED);
+        }
+        if lookup("CI").as_deref() != Some(std::ffi::OsStr::new("true")) {
             return Err(Unprobed::NotDisposable);
         }
-        Ok(Self { unconfined })
+        Ok(Self {
+            confinement: Confinement::Disposable,
+        })
+    }
+
+    /// The mode the sandbox setting in `settings` gives a probe: with the
+    /// sandbox off, a plain local process, which needs neither `unconfined`
+    /// nor `CI`; with it on, the mode [`Self::of`] gives `unconfined` and
+    /// `lookup`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of`], with the sandbox on.
+    pub fn under(
+        settings: &Settings,
+        unconfined: bool,
+        lookup: &dyn Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, Unprobed> {
+        if settings.sandbox_enabled() {
+            Self::of(unconfined, lookup)
+        } else {
+            Ok(Self {
+                confinement: Confinement::Off,
+            })
+        }
+    }
+
+    /// How this mode holds the program in.
+    pub(crate) const fn confinement(self) -> Confinement {
+        self.confinement
     }
 }
 
@@ -140,7 +193,10 @@ pub fn local(runtime: Handle) -> Arc<dyn SandboxService> {
 ///
 /// Where that sandbox cannot close the network nothing is started, unless
 /// `mode` is the unconfined one, which only a disposable runner is given, and
-/// then the output says the sandbox was unavailable and why.
+/// then the output says the sandbox was unavailable and why. Where `mode` is
+/// the one the sandbox setting off gives, the program is started as a plain
+/// local process whatever that sandbox can do, and the output says the
+/// sandbox was off.
 ///
 /// # Errors
 ///
@@ -165,13 +221,45 @@ pub fn probe(
             runtime.clone(),
             root,
             &described,
-            mode.unconfined,
+            mode.confinement,
             within,
         ))
     });
     let recorded = recorded?;
     unfinished?;
     Ok(recorded)
+}
+
+/// The policy a probe's program is started under: the network closed, `root`
+/// readable alone, as `provenance` says it was given, and the directory it
+/// works in, and the sandbox on where `enabled`, which a caller makes it only
+/// where the sandbox can close the network.
+///
+/// # Errors
+///
+/// A [`SandboxPolicyError`] where `root` is not a valid root for a policy.
+pub(crate) fn policy(
+    root: &Path,
+    provenance: SandboxFilesystemProvenance,
+    enabled: bool,
+) -> Result<SandboxPolicy, SandboxPolicyError> {
+    let readable = SandboxFilesystemRule::new(root, SandboxFilesystemAccess::ReadOnly, provenance)?;
+    Ok(SandboxPolicy::new(
+        true,
+        [readable],
+        root,
+        SandboxNetworkPolicy::Closed,
+        // The program lives as long as the probe waits for it, which is
+        // bounded by the caller, not by a ceiling on one command.
+        SandboxResourceLimits {
+            command_time: None,
+            cpu_seconds: None,
+            output_bytes: None,
+            ..SandboxResourceLimits::confining()
+        },
+    )?
+    // Without the sandbox its limits go with it, as for a command.
+    .with_enabled(enabled))
 }
 
 /// Starts the program and records its answer, on the runtime that is polling
@@ -184,14 +272,14 @@ async fn initialized(
     runtime: Handle,
     root: &Path,
     entry: &Entry,
-    unconfined: bool,
+    confinement: Confinement,
     within: Duration,
 ) -> Result<String, Unprobed> {
     let Probe {
         host,
         dialect,
         sandbox,
-    } = launching::probing(service, runtime, root, entry, unconfined).await?;
+    } = launching::probing(service, runtime, root, entry, confinement).await?;
     let mut hearing = Hearing::new(dialect);
     let frames = hearing
         .spoken(Account::Version)
@@ -216,17 +304,18 @@ async fn initialized(
 
 /// The agent's wire, listening for the one answer the probe waits on and
 /// keeping it whole, which the wire's own reading of it would not.
-struct Hearing {
+pub(crate) struct Hearing<D> {
     /// The wire, which says what is sent.
-    acp: Acp,
+    acp: D,
     /// How many lines the agent has said.
     lines: usize,
     /// The answer to `initialize`, once it has come.
-    answered: Option<Map<String, Value>>,
+    pub(crate) answered: Option<Map<String, Value>>,
 }
 
-impl Hearing {
-    const fn new(acp: Acp) -> Self {
+impl<D> Hearing<D> {
+    /// Listening on `acp`, before anything was said.
+    pub(crate) const fn new(acp: D) -> Self {
         Self {
             acp,
             lines: 0,
@@ -235,7 +324,7 @@ impl Hearing {
     }
 }
 
-impl Dialect for Hearing {
+impl<D: Dialect> Dialect for Hearing<D> {
     fn program(&self) -> &str {
         self.acp.program()
     }
@@ -303,15 +392,15 @@ impl Dialect for Hearing {
 
 /// What is kept of an agent's answer, and whether any of it was cut.
 #[derive(Default)]
-struct Kept {
+pub(crate) struct Kept {
     /// Whether anything was left out.
-    cut: bool,
+    pub(crate) cut: bool,
 }
 
 impl Kept {
     /// `value` as text cut to [`TEXT_BYTES`] bytes on a character boundary;
     /// nothing where it is not text.
-    fn text(&mut self, value: Option<&Value>) -> Value {
+    pub(crate) fn text(&mut self, value: Option<&Value>) -> Value {
         match value.and_then(Value::as_str) {
             Some(text) => Value::String(self.clipped(text)),
             None => Value::Null,
@@ -319,7 +408,7 @@ impl Kept {
     }
 
     /// `text` cut to [`TEXT_BYTES`] bytes on a character boundary.
-    fn clipped(&mut self, text: &str) -> String {
+    pub(crate) fn clipped(&mut self, text: &str) -> String {
         let end = text.floor_char_boundary(TEXT_BYTES);
         self.cut |= end < text.len();
         text.get(..end).unwrap_or_default().to_owned()
@@ -351,7 +440,7 @@ impl Kept {
 
 /// What the intake records of the answer `said` to `initialize`, from an
 /// agent held in as `sandbox` says.
-fn recorded(sandbox: &Sandbox, said: &Map<String, Value>) -> Result<Value, Unprobed> {
+pub(crate) fn recorded(sandbox: &Sandbox, said: &Map<String, Value>) -> Result<Value, Unprobed> {
     let mut kept = Kept::default();
     if let Some(error) = said.get("error") {
         let message = kept.text(error.get("message"));
@@ -376,6 +465,7 @@ fn recorded(sandbox: &Sandbox, said: &Map<String, Value>) -> Result<Value, Unpro
         "sandbox".into(),
         match sandbox {
             Sandbox::Closed => json!("closed"),
+            Sandbox::Off => json!("off"),
             Sandbox::Unavailable(why) => json!(format!("unavailable: {}", kept.clipped(why))),
         },
     );

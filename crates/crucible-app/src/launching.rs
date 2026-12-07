@@ -56,14 +56,19 @@
 //! since the agent was selected is the one the start is held to. What an agent
 //! built in is admitted as, and started with, is what those releases say; with
 //! the trust state unusable it is admitted as none.
-//! The catalog intake starts an agent's program too, with `probing`: from
-//! the directory its release was unpacked into and the entry that describes it,
-//! under a policy that requires the sandbox, closes the network and leaves that
-//! directory read-only. No route was asked about content use, since all the
-//! program is sent is one fixed `initialize` that carries nothing a user wrote.
-//! Confined, the sandbox closes the network, so nothing it is sent can be
-//! passed on. Where this machine's sandbox cannot close the network the start
-//! is refused, unless the caller says the run is on a disposable machine, which
+//! The catalog intake and a registry install start an agent's program too,
+//! with `probing`: from the directory its release was unpacked into and the
+//! entry that describes it. The intake's run keeps the sandbox whatever the
+//! sandbox setting says, and a registry install follows the setting the user
+//! configured. With the sandbox on, the policy requires the sandbox, closes
+//! the network and leaves that directory read-only; with the setting off, the
+//! program is started as a plain local process and the output says the sandbox
+//! was off. No route was asked
+//! about content use, since all the program is sent is one fixed `initialize`
+//! that carries nothing a user wrote. Confined, the sandbox closes the network,
+//! so nothing it is sent can be passed on. With the sandbox on and this
+//! machine's sandbox unable to close the network the start is refused, unless
+//! the caller says the run is on a disposable machine, which
 //! [`crate::probing`] allows only to a process that says so, and then the
 //! program is started unconfined, with the network the machine has and nothing
 //! of a user's on it, and the output says so.
@@ -295,16 +300,25 @@ use tokio::runtime::Handle;
 
 use crate::access::Route;
 use crate::backends::{
-    AgentRow, Registry, Unbelieved, believed, believed_registry_row, believed_row,
+    AgentRow, Registry, Unbelieved, Wire, believed, believed_registry_row, believed_row,
 };
 use crate::content_use::{self, Consent, Unheld, Unstated, Warned, agent_route};
 use crate::external::External;
-use crate::installing;
 use crate::outside::Relaunch;
+use crate::probing::Confinement;
 use crate::providers;
 
+pub(crate) mod discovery;
+mod keyed;
+mod own;
+use own::Own;
 #[cfg(unix)]
 mod terminal;
+
+use discovery::stored_under;
+pub use discovery::{Origin, discover};
+pub(crate) use discovery::{looked_for, renamed, unfound};
+pub(crate) use keyed::keyed;
 
 /// Why nothing was started.
 #[derive(Debug, thiserror::Error)]
@@ -336,6 +350,9 @@ pub enum Unlaunched {
     /// one it was found with.
     #[error("{0}.")]
     Unbelieved(#[from] Unbelieved),
+    /// The directory the user's own program lies in is not given to an agent.
+    #[error("{0}.")]
+    Unowned(#[from] crate::own_program::Unowned),
     /// Its route is not one this build warns about.
     #[error("{0} is not an agent route this build knows, so nothing is started on it.")]
     Unknown(String),
@@ -391,6 +408,22 @@ pub enum Unlaunched {
         file: PathBuf,
         /// Why it cannot be used.
         why: Unusable,
+    },
+    /// Its program is a release of an agent whose usual home another program
+    /// of its vendor keeps its own sign-in in, in crucible's install store, and
+    /// its instance names no profile directory for it, so it would sign in
+    /// where that other program does.
+    #[error(
+        "externalAgents.{instance} needs {key}: an {driver} agent keeps its sign-in in a profile \
+         directory of its own, so it is never one another Google product shares."
+    )]
+    Unprofiled {
+        /// The instance, quoted.
+        instance: String,
+        /// The driver, as the configuration names it.
+        driver: &'static str,
+        /// The key of its entry that names its profile directory.
+        key: &'static str,
     },
     /// Its instance sets a profile directory and its catalog entry names no
     /// variable the agent reads its home from, so the directory could not be
@@ -511,6 +544,14 @@ pub enum Unpiped {
     /// The agent is not a release in crucible's install store.
     #[error("a sign-in run as a command is run only from a catalog agent's installed version")]
     Unstored,
+    /// The agent is the user's own program, whose sign-in command is its own
+    /// to run: it is named by its description, or its name where it has none.
+    #[error(
+        "a sign-in run as a command is run only from a catalog agent's installed version, and \
+         this is your own program: sign it in yourself in a terminal as its entry says ({0}), \
+         then choose Check again"
+    )]
+    OwnProgram(String),
     /// What the catalog records lies outside the version installed.
     #[error("the sign-in command {0} is not a program in the version installed")]
     Outside(String),
@@ -693,10 +734,11 @@ impl Agent {
             return None;
         };
         let (model, effort) = started(*driver, serves, model.as_deref(), *effort);
+        let row = registry.row(*driver, serves.agent())?;
         Some(Self {
             instance: instance.clone(),
-            row: registry.row(*driver, serves.agent())?,
-            discovery: discover(executable, lookup),
+            discovery: discover(executable, &row.commands(), lookup),
+            row,
             profile: profile.as_deref().map(PathBuf::from),
             model,
             effort,
@@ -721,10 +763,11 @@ impl Agent {
             agent.model(),
             agent.effort(),
         );
+        let row = registry.row(agent.driver(), agent.agent())?;
         Some(Self {
             instance: agent.name().into(),
-            row: registry.row(agent.driver(), agent.agent())?,
-            discovery: discover(agent.executable(), lookup),
+            discovery: discover(agent.executable(), &row.commands(), lookup),
+            row,
             profile: agent.profile().map(PathBuf::from),
             model,
             effort,
@@ -751,8 +794,8 @@ impl Agent {
         );
         Self {
             instance: agent.name().into(),
+            discovery: discover(agent.executable(), &row.commands(), lookup),
             row,
-            discovery: discover(agent.executable(), lookup),
             profile: agent.profile().map(PathBuf::from),
             model,
             effort,
@@ -783,6 +826,14 @@ impl Agent {
         let (Driver::Catalog, Some(key)) = (agent.driver(), agent.agent()) else {
             return Err(Unbelieved::NoLaunch);
         };
+        if let Some(own) = crate::own_program::believed(agent, key, state, &lookup) {
+            let (row, program) = own?;
+            return Ok(Self {
+                believed: Some(programs_beside(state)),
+                discovery: Discovery::Found(program),
+                ..Self::of_row(agent, AgentRow::Catalog(row), lookup)
+            });
+        }
         let programs = programs_beside(state);
         let store = Store::new(programs.clone());
         let executable = Path::new(agent.executable());
@@ -902,8 +953,10 @@ impl Agent {
         match &self.discovery {
             Discovery::Found(_) => Ok(()),
             Discovery::Missing => Err(format!(
-                "no {} command on PATH and none at externalAgents.{instance}.executable",
-                self.row.command()
+                "no {} command on PATH and none at externalAgents.{instance}.executable; if it \
+                 is installed under another name, set externalAgents.{instance}.executable to \
+                 its path or name",
+                looked_for(&self.row)
             )),
             Discovery::NotExecutable(path) => Err(format!("{} is not executable", path.display())),
         }
@@ -963,7 +1016,14 @@ impl Agent {
         }
         match &self.discovery {
             Discovery::Found(program) => {
-                if let (Some(programs), AgentRow::Catalog(catalog)) = (&self.believed, row) {
+                // A catalog row's program is held to the catalog wherever it
+                // lies: one outside the store is no release of the catalog's,
+                // and is refused as one not believed, unless its row is that
+                // of the user's own program, used as found under the
+                // conversation's sandbox setting.
+                if let (Some(programs), AgentRow::Catalog(catalog)) = (&self.believed, row)
+                    && !(catalog.is_own() && Origin::of(programs, program.path()) == Origin::Own)
+                {
                     let store = Store::new(programs.clone());
                     if catalog.source() == ReleaseSource::Registry {
                         // A registry row is held to its own receipt: the probe
@@ -1038,15 +1098,17 @@ impl Agent {
     /// is judged by where its path leads as well as how it is written, and
     /// one that lies there in another agent's directory, or in none of its
     /// own versions, is refused rather than taken for the user's own. A
-    /// program outside the store is the user's own, and no release of the
-    /// catalog's. A version that holds a launcher is started through it or
-    /// not at all.
+    /// program outside the store is the user's own, [`Origin::Own`], and no
+    /// release of the catalog's. A release of an agent whose row needs a
+    /// profile directory is started only with one, while the user's own
+    /// program is given none and looks in its usual home. A version that
+    /// holds a launcher is started through it or not at all.
     ///
     /// # Errors
     ///
     /// As [`Agent::program`], else [`Unlaunched::Unstored`],
-    /// [`Unlaunched::Untrusted`], [`Unlaunched::Revoked`] or
-    /// [`Unlaunched::Launcher`].
+    /// [`Unlaunched::Unprofiled`], [`Unlaunched::Untrusted`],
+    /// [`Unlaunched::Revoked`] or [`Unlaunched::Launcher`].
     pub fn release(
         &self,
         consent: &Consent,
@@ -1058,8 +1120,9 @@ impl Agent {
             return Ok((program, None));
         };
         let store = Store::new(programs.to_path_buf());
-        let Some(owner) = stored_under(programs, program.path()) else {
-            return Ok((program, None));
+        let owner = match Origin::of(programs, program.path()) {
+            Origin::Own => return Ok((program, None)),
+            Origin::Stored => stored_under(programs, program.path()).unwrap_or_default(),
         };
         let unstored = |why: String| Unlaunched::Unstored {
             agent: key.to_string(),
@@ -1074,6 +1137,19 @@ impl Agent {
         let Some(version) = store.version_of(&key, program.path()) else {
             return Err(unstored("in no version the store keeps".to_owned()));
         };
+        // A release whose usual home another program of its vendor shares is
+        // started only in a profile of its own; the user's own program, which
+        // returned above, is given none and looks in its usual home.
+        if let AgentRow::Built(built) = &self.row
+            && built.driver.profile_needed()
+            && self.profile.is_none()
+        {
+            return Err(Unlaunched::Unprofiled {
+                instance: quoted(&self.instance),
+                driver: built.driver.name(),
+                key: built.profile_key,
+            });
+        }
         // A registry row is held to its own receipt's hash and probe record,
         // which `program` has already read; the signed catalog's trust state
         // says nothing about it and is not read for it.
@@ -1157,6 +1233,30 @@ impl Agent {
         ))
     }
 
+    /// Its wire, fresh for a run in `mode`, admitting the agent as the
+    /// releases `trust` offers: a release in the install store `programs` as
+    /// its row speaks to one, and the user's own program, named by where its
+    /// path leads, as its row speaks to that under `sandbox`.
+    ///
+    /// # Errors
+    ///
+    /// Why the agent does not run in `mode`, or is not admitted.
+    pub fn dialect(
+        &self,
+        mode: Mode,
+        trust: &Trust,
+        programs: &Path,
+        sandbox: crate::backends::Sandboxing,
+    ) -> Wire {
+        let Some(installed) = self.installed() else {
+            return self.row.dialect(mode, Some(trust), None);
+        };
+        match Origin::of(programs, installed) {
+            Origin::Stored => self.row.dialect(mode, Some(trust), Some(installed)),
+            Origin::Own => self.own_wire(mode, trust, installed, sandbox),
+        }
+    }
+
     /// The shape every start of it in `workspace` is given.
     fn shape<'a>(&'a self, resume: Option<&'a str>, workspace: &'a Path) -> Shape<'a> {
         Shape {
@@ -1209,28 +1309,8 @@ pub(crate) fn quoted(text: &str) -> String {
 
 /// Crucible's install store: `programs` in crucible's home, beside the
 /// directory `state` the trust state is kept under.
-fn programs_beside(state: &Path) -> PathBuf {
+pub(crate) fn programs_beside(state: &Path) -> PathBuf {
     state.parent().unwrap_or(state).join("programs")
-}
-
-/// The directory `program` lies in directly beneath `programs`, as either is
-/// written or once both are resolved, where it lies beneath it in either
-/// form; resolved first, so a link or another spelling of a directory is
-/// judged by where it leads.
-fn stored_under(programs: &Path, program: &Path) -> Option<String> {
-    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
-    [
-        (resolved(programs), resolved(program)),
-        (Some(programs.to_path_buf()), Some(program.to_path_buf())),
-    ]
-    .into_iter()
-    .find_map(|(root, path)| {
-        let within = path?.strip_prefix(root?).ok()?.to_path_buf();
-        within
-            .components()
-            .next()
-            .map(|first| first.as_os_str().to_string_lossy().into_owned())
-    })
 }
 
 /// `request` with `variable` set where there is one, in place of any value of
@@ -1422,47 +1502,6 @@ fn led(mut request: Request, leading: &[String]) -> Request {
     request
 }
 
-/// `request` with each key the credential store in `home` keeps for `row`'s
-/// agent set in the variable of the method it was typed for, where the agent
-/// still signs in by that method, and that variable taken off the ones whose
-/// value may be shown, so its value is withheld from what the agent says.
-pub(crate) fn keyed(mut request: Request, row: &AgentRow, home: &Path) -> Request {
-    let methods = row.methods();
-    let variables: Vec<(&str, &str)> = methods
-        .iter()
-        .filter_map(|method| match &method.method {
-            Method::EnvVar { var } => Some((&*method.id, &**var)),
-            Method::Agent | Method::Terminal { .. } => None,
-        })
-        .collect();
-    if variables.is_empty() {
-        return request;
-    }
-    let Ok(agent) = AgentKey::new(row.named()) else {
-        return request;
-    };
-    let rows = providers::Rows::production();
-    let stored = crucible_auth::Store::in_home(home)
-        .naming(rows.names())
-        .read();
-    for (id, var) in variables {
-        let Ok(name) = rows.signing_in(&agent, id) else {
-            continue;
-        };
-        if let Some(key) = stored.get(&name) {
-            request.shown.retain(|shown| {
-                if cfg!(windows) {
-                    !shown.eq_ignore_ascii_case(var)
-                } else {
-                    *shown != var
-                }
-            });
-            key.set_in(&mut request.environment, var);
-        }
-    }
-    request
-}
-
 /// `policy` with `root`, where its links lead, read-only at and beneath it: a
 /// rule that would let anything there be written is dropped, so the program
 /// started from it can change none of the reviewed bytes it runs, and a
@@ -1506,24 +1545,6 @@ pub(crate) fn read_only(
             .with_command_policy(policy.commands().clone())
             .with_session_state(policy.persistent(), policy.snapshots())
     })
-}
-
-/// What a refusal over `discovery` says of `row`'s agent called `shown`, as the
-/// sentence and what to do next: for an agent built in whose release `trust`
-/// offers, that what to do is to run the command that installs it. Nothing for
-/// a program that was found.
-pub(crate) fn unfound(
-    row: &AgentRow,
-    discovery: &Discovery,
-    shown: &str,
-    trust: &Trust,
-) -> Option<[String; 2]> {
-    match row {
-        AgentRow::Built(built) => {
-            installing::refusal(built, discovery, shown, &row.command(), trust)
-        }
-        AgentRow::Catalog(_) => discovery.refusal(shown, &row.command()),
-    }
 }
 
 /// Why a session an installed agent ran does not go on on that agent.
@@ -1616,21 +1637,6 @@ pub fn startable(
     let agent = Agent::believing(entry, registry, state, lookup).map_err(|why| why.to_string())?;
     agent.startable(mode, entry.name())?;
     Ok(agent)
-}
-
-/// What the program configured as `executable` is: the path as written when
-/// it is absolute, else what an absolute lookup on `PATH` finds.
-pub fn discover(executable: &str, lookup: impl Fn(&str) -> Option<OsString>) -> Discovery {
-    let written = Path::new(executable);
-    let found = if written.is_absolute() {
-        Some(written.to_path_buf())
-    } else {
-        crucible_builtins::program::on_path(
-            lookup,
-            &crucible_builtins::program::spelled(executable),
-        )
-    };
-    Discovery::of(found.as_deref())
 }
 
 /// The policy an agent's child runs under: `conversation`'s, with `profile`
@@ -1777,7 +1783,7 @@ pub enum Overlap {
 
 impl Overlap {
     /// How the refusal says it.
-    const fn says(self) -> &'static str {
+    pub(crate) const fn says(self) -> &'static str {
         match self {
             Self::Is => "is",
             Self::Within => "lies within",
@@ -1789,7 +1795,7 @@ impl Overlap {
 
 /// How far a place of [`NEVER_WRITABLE`] reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reach {
+pub(crate) enum Reach {
     /// The place and everything beneath it.
     Beneath,
     /// The place itself only, and what contains it: the directories that hold
@@ -2368,7 +2374,7 @@ fn with_home(mut request: Request, home: &Path) -> Request {
 }
 
 /// `path` relative to `home`, as the list writes it: a component at a time.
-fn beneath(home: &Path, path: &str) -> PathBuf {
+pub(crate) fn beneath(home: &Path, path: &str) -> PathBuf {
     path.split('/')
         .fold(home.to_path_buf(), |joined, name| joined.join(name))
 }
@@ -2404,7 +2410,7 @@ fn ended(name: &OsStr, trims: bool) -> &[u8] {
 
 /// Whether `path` is `base` or lies beneath it, compared by components and
 /// not by how their text begins, as the file system compares their names.
-fn is_beneath(path: &Path, base: &Path) -> bool {
+pub(crate) fn is_beneath(path: &Path, base: &Path) -> bool {
     is_beneath_as(path, base, cfg!(any(windows, target_os = "macos")))
 }
 
@@ -2423,7 +2429,7 @@ fn is_beneath_as(path: &Path, base: &Path, folds: bool) -> bool {
 /// ignored whatever the file system, since a place that cannot be written must
 /// not be named by a spelling that only some file system takes for it, and a
 /// file system that tells the spellings apart is refused for nothing.
-fn overlap(path: &Path, place: &Path, reach: Reach) -> Option<Overlap> {
+pub(crate) fn overlap(path: &Path, place: &Path, reach: Reach) -> Option<Overlap> {
     match (
         is_beneath_as(path, place, true),
         is_beneath_as(place, path, true),
@@ -2438,20 +2444,24 @@ fn overlap(path: &Path, place: &Path, reach: Reach) -> Option<Overlap> {
 
 /// A place no state path may make writable, as it is written for the user's
 /// `home`, and everywhere it lies once links are followed.
-struct Guarded {
+pub(crate) struct Guarded {
     /// What the refusal calls it.
-    place: String,
+    pub(crate) place: String,
     /// How far it reaches.
-    reach: Reach,
+    pub(crate) reach: Reach,
     /// Why it is guarded.
-    why: &'static str,
+    pub(crate) why: &'static str,
+    /// Its path under the home as [`NEVER_WRITABLE`] lists it, where it is
+    /// one of those; none for crucible's home and its session logs, which may
+    /// lie anywhere.
+    pub(crate) listed: Option<&'static str>,
     /// Where it lies: as written, under the home once its links are followed,
     /// and where it leads itself.
-    at: Vec<PathBuf>,
+    pub(crate) at: Vec<PathBuf>,
 }
 
 impl Guarded {
-    /// The place at `named`, which also lies at `elsewhere`.
+    /// The place at `named`, which also lies at `elsewhere`, listed nowhere.
     fn new(
         place: String,
         reach: Reach,
@@ -2472,6 +2482,7 @@ impl Guarded {
             place,
             reach,
             why,
+            listed: None,
             at,
         }
     }
@@ -2479,10 +2490,11 @@ impl Guarded {
 
 /// Every place no state path under `home` may make writable: those of
 /// [`NEVER_WRITABLE`], the `crucible` home and the `sessions` directory.
-fn guarded(home: &Path, crucible: &Path, sessions: &Path) -> Vec<Guarded> {
+pub(crate) fn guarded(home: &Path, crucible: &Path, sessions: &Path) -> Vec<Guarded> {
     let real = resolved(home).ok();
-    let listed = NEVER_WRITABLE.iter().map(|place| {
-        Guarded::new(
+    let listed = NEVER_WRITABLE.iter().map(|place| Guarded {
+        listed: Some(place.path),
+        ..Guarded::new(
             format!("~/{}", place.path),
             place.reach,
             place.why,
@@ -2746,7 +2758,7 @@ impl Life<'_> {
 /// [`SandboxPolicyError::InvalidPath`] where a part of it exists and cannot be
 /// followed, as a link leading nowhere yet: what it leads to could be made
 /// later, under metadata a rule naming the link would not see.
-fn resolved(path: &Path) -> Result<PathBuf, SandboxPolicyError> {
+pub(crate) fn resolved(path: &Path) -> Result<PathBuf, SandboxPolicyError> {
     let mut missing = Vec::new();
     let mut existing = path;
     loop {
@@ -2928,6 +2940,8 @@ pub struct Launcher<'a> {
     /// The home every catalog agent it starts is given, where it is not the
     /// shell's.
     home: Option<PathBuf>,
+    /// Whether this process's home is the user's where no home was told.
+    asks_home: bool,
 }
 
 impl std::fmt::Debug for Launcher<'_> {
@@ -2962,6 +2976,7 @@ impl<'a> Launcher<'a> {
             state,
             sessions,
             home: None,
+            asks_home: true,
         }
     }
 
@@ -2971,6 +2986,17 @@ impl<'a> Launcher<'a> {
     pub fn homed(self, home: impl Into<PathBuf>) -> Self {
         Self {
             home: Some(home.into()),
+            ..self
+        }
+    }
+
+    /// The same launcher knowing no home of the user's: told none, it takes
+    /// none from this process either.
+    #[must_use]
+    pub fn unhomed(self) -> Self {
+        Self {
+            home: None,
+            asks_home: false,
             ..self
         }
     }
@@ -3085,6 +3111,9 @@ impl<'a> Launcher<'a> {
         let AgentRow::Catalog(catalog) = &agent.row else {
             return Err(Unpiped::Unstored);
         };
+        if catalog.is_own() {
+            return Err(Unpiped::own_program(signing));
+        }
         let Method::Terminal {
             command,
             args,
@@ -3184,6 +3213,9 @@ impl<'a> Launcher<'a> {
         let AgentRow::Catalog(catalog) = &agent.row else {
             return Err(Unpiped::Unstored);
         };
+        if catalog.is_own() {
+            return Err(Unpiped::own_program(signing));
+        }
         let Method::Terminal {
             command,
             args,
@@ -3346,7 +3378,7 @@ impl<'a> Launcher<'a> {
             Life::SigningIn { program } => Some(program),
             Life::Conversation { .. } | Life::Step => None,
         };
-        let program = signing_in.unwrap_or(program).clone();
+        let mut program = signing_in.unwrap_or(program).clone();
         let held = content_use::held(self.consent, row.route()).map_err(|unheld| match unheld {
             Unheld::Asks(warned) => Unlaunched::Asks(warned),
             Unheld::Unknown => Unlaunched::Unknown(row.route().to_owned()),
@@ -3367,7 +3399,7 @@ impl<'a> Launcher<'a> {
         let request = if signing_in.is_some() {
             request
         } else {
-            keyed(request, row, crucible)
+            keyed(request, row, crucible, self.started(agent, &program))
         };
         // A registry row records no sign-in hosts, so its sign-in command runs
         // under the conversation's own network policy, as the agent's run
@@ -3404,6 +3436,12 @@ impl<'a> Launcher<'a> {
                 led(updating_off(request, stored.updater_off.as_ref()), leading),
                 stored.bin.as_deref(),
             );
+        } else if Origin::of(&programs_beside(self.state), program.path()) == Origin::Own {
+            let held = Own {
+                program: &program,
+                crucible,
+            };
+            (policy, program) = self.own_held(agent, &held, &policy)?;
         }
         for root in &kept {
             // Made only where the child may write it, as the profile is, and
@@ -3458,10 +3496,12 @@ impl<'a> Launcher<'a> {
 }
 
 /// The route the intake's probe is started under. No user is asked: what a
-/// probe sends the program is one fixed `initialize` that carries no content,
-/// the sandbox closes the network when it can, and when it cannot the probe is
-/// run only on a disposable runner with nothing of a user's on it.
-const PROBING: &str = "catalog-probe";
+/// probe sends the program is one fixed `initialize` that carries no content.
+/// With the sandbox on, the sandbox closes the network when it can, and when
+/// it cannot the probe is run only on a disposable runner with nothing of a
+/// user's on it; with the sandbox setting off, the program runs as any
+/// process the user starts does.
+pub(crate) const PROBING: &str = "catalog-probe";
 
 /// How far the sandbox held a probe in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3471,15 +3511,18 @@ pub(crate) enum Sandbox {
     /// The sandbox here could not close the network, for this reason, and the
     /// program was started unconfined at the caller's word.
     Unavailable(String),
+    /// The sandbox setting was off, and the program was started as a plain
+    /// local process.
+    Off,
 }
 
-/// A program started for the intake's probe.
+/// A program started for the intake's probe, spoken to over `D`.
 #[derive(Debug)]
-pub(crate) struct Probe {
+pub(crate) struct Probe<D = Acp> {
     /// The running program.
     pub(crate) host: Host,
     /// The wire it is spoken to over.
-    pub(crate) dialect: Acp,
+    pub(crate) dialect: D,
     /// How far it is held in.
     pub(crate) sandbox: Sandbox,
 }
@@ -3530,9 +3573,12 @@ pub enum Unprobeable {
 /// Starts the program the `entry` lists for this platform, found under the
 /// unpacked directory `root`, so that `initialize` can be sent to it.
 ///
-/// The sandbox is required, the network closed and `root` read-only. Where
-/// `service` cannot enforce that, the start is refused, or with `unconfined`
-/// the program is started without the sandbox and the start says why.
+/// With the sandbox on, the sandbox is required, the network closed and
+/// `root` read-only. Where `service` cannot enforce that, the start is
+/// refused, or where `confinement` is the disposable one the program is
+/// started without the sandbox and the start says why. With the sandbox
+/// setting off, the program is started as a plain local process, `service`
+/// is not asked what it can enforce, and the start says the sandbox was off.
 ///
 /// # Errors
 ///
@@ -3542,7 +3588,7 @@ pub(crate) async fn probing(
     runtime: Handle,
     root: &Path,
     entry: &Entry,
-    unconfined: bool,
+    confinement: Confinement,
 ) -> Result<Probe, Unprobeable> {
     let target = entry.here().ok_or_else(|| {
         Unprobeable::Platform(format!(
@@ -3568,31 +3614,23 @@ pub(crate) async fn probing(
     };
     let leading = interpreting(target, &root.join(&*target.cmd), &root)?;
     let bin = binning(target, &root)?;
-    let unclosable = unclosable(service.as_ref()).await;
-    if let (Some(reason), false) = (&unclosable, unconfined) {
-        return Err(Unprobeable::Unclosable(reason.clone()));
-    }
-    let readable = SandboxFilesystemRule::new(
+    let sandbox = match confinement {
+        Confinement::Off => Sandbox::Off,
+        Confinement::Required | Confinement::Disposable => {
+            match (unclosable(service.as_ref()).await, confinement) {
+                (None, _) => Sandbox::Closed,
+                (Some(reason), Confinement::Disposable) => Sandbox::Unavailable(reason),
+                (Some(reason), Confinement::Required | Confinement::Off) => {
+                    return Err(Unprobeable::Unclosable(reason));
+                }
+            }
+        }
+    };
+    let policy = crate::probing::policy(
         &root,
-        SandboxFilesystemAccess::ReadOnly,
         SandboxFilesystemProvenance::Workspace,
+        sandbox == Sandbox::Closed,
     )?;
-    let policy = SandboxPolicy::new(
-        true,
-        [readable],
-        &root,
-        SandboxNetworkPolicy::Closed,
-        // The program lives as long as the probe waits for it, which is
-        // bounded by the caller, not by a ceiling on one command.
-        SandboxResourceLimits {
-            command_time: None,
-            cpu_seconds: None,
-            output_bytes: None,
-            ..SandboxResourceLimits::confining()
-        },
-    )?
-    // Without the sandbox its limits go with it, as for a command.
-    .with_enabled(unclosable.is_none());
     let mut dialect = Acp::cataloged(profile, Allowing::Nothing);
     let request = binned(
         led(
@@ -3610,13 +3648,13 @@ pub(crate) async fn probing(
     Ok(Probe {
         host,
         dialect,
-        sandbox: unclosable.map_or(Sandbox::Closed, Sandbox::Unavailable),
+        sandbox,
     })
 }
 
 /// Why `service` cannot hold a program in with its network closed and its
 /// filesystem enforced, where it cannot; nothing where it can.
-async fn unclosable(service: &dyn SandboxService) -> Option<String> {
+pub(crate) async fn unclosable(service: &dyn SandboxService) -> Option<String> {
     match tokio::time::timeout(PREPARING, service.probe()).await {
         Ok(Ok((_, capabilities))) => {
             let enforced = [SandboxFeature::NetworkDeny, SandboxFeature::Filesystem]
@@ -4548,9 +4586,12 @@ impl Runs {
     /// release installed since is one to be run.
     fn dialect(&self, mode: Mode) -> Result<Box<dyn Dialect>, Failure> {
         let trust = Trust::load(&self.state, SystemTime::now());
-        self.agent
-            .row()
-            .dialect(mode, Some(&trust), self.agent.installed())
+        self.agent.dialect(
+            mode,
+            &trust,
+            &programs_beside(&self.state),
+            crate::backends::Sandboxing::of(&self.enablement),
+        )
     }
 }
 
@@ -4704,12 +4745,32 @@ impl Steps {
     }
 
     /// What is installed as `executable`, looked for on the `PATH` every step
-    /// is.
+    /// is, as each of `names` where it is one of them.
     #[must_use]
-    pub fn discover(&self, executable: &str) -> Discovery {
-        discover(executable, |name| {
+    pub fn discover(&self, executable: &str, names: &[String]) -> Discovery {
+        discover(executable, names, |name| {
             (name == "PATH").then(|| self.path.clone()).flatten()
         })
+    }
+
+    /// Where the program at `program` comes from, as the launch holds it:
+    /// in the install store beside the trust state every step reads, or
+    /// outside it.
+    #[must_use]
+    pub(crate) fn origin(&self, program: &Path) -> Origin {
+        Origin::of(&programs_beside(&self.state), program)
+    }
+
+    /// Whether the sandbox confines a step started now.
+    #[must_use]
+    pub(crate) fn sandboxed(&self) -> bool {
+        self.enablement.enabled()
+    }
+
+    /// The sandbox a step started now is started under.
+    #[must_use]
+    pub(crate) fn sandboxing(&self) -> crate::backends::Sandboxing {
+        crate::backends::Sandboxing::of(&self.enablement)
     }
 
     /// The agent the session opened on `opened` goes on on, as [`reopening`]
@@ -4868,38 +4929,7 @@ impl Steps {
     /// its end; unreadable, saying why, where it could not be started or a
     /// run of the entry could not be confirmed stopped.
     pub async fn account(&self, agent: &ExternalAgent, step: Account) -> Reading {
-        let unreadable = |why: &str| Reading::Unreadable(Failure::new(why));
-        let chosen = match Agent::believing(agent, self.registry, &self.state, |name| {
-            (name == "PATH").then(|| self.path.clone()).flatten()
-        }) {
-            Ok(chosen) => chosen,
-            Err(Unbelieved::NoLaunch) => {
-                return unreadable("this release has no launch for the agent's driver");
-            }
-            Err(why) => return unreadable(&why.to_string()),
-        };
-        // The releases on offer as they are now, which the agent is admitted as.
-        let trust = Trust::load(&self.state, SystemTime::now());
-        let mut dialect =
-            match chosen
-                .row
-                .dialect(Mode::default(), Some(&trust), chosen.installed())
-            {
-                Ok(dialect) => dialect,
-                Err(refused) => return Reading::Unreadable(refused),
-            };
-        drop(trust);
-        if self.controls.unstopped(agent.name()) {
-            return unreadable(&Refusal::Unstopped.to_string());
-        }
-        let Some(control) = Control::new() else {
-            return unreadable("no control for the agent's program");
-        };
-        let policy = self.policy();
-        self.launcher(&policy)
-            .account(&chosen, &control, dialect.as_mut(), step, &|_| {})
-            .await
-            .unwrap_or_else(|refused| unreadable(&refused.to_string()))
+        self.account_answered(agent, step).await.0
     }
 
     /// What `with` returns, lent for as long as it runs the launcher these

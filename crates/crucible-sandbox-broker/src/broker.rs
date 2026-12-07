@@ -414,6 +414,13 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_flag_is_refused() {
+        // A flag the broker no longer reads is refused as any unknown flag is,
+        // never read as an empty plan.
+        assert!(parse_plan(&mut ["--private-loopback", "--"].iter().map(OsString::from)).is_none());
+    }
+
+    #[test]
     fn a_plan_names_each_ceiling_once_and_the_broker_reads_every_one_of_them() {
         let plan = [
             "--limit-cpu-seconds",

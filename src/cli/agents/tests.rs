@@ -623,6 +623,7 @@ impl Bench {
             terminal: false,
             answer,
             console: None,
+            services: None,
         }
     }
 
@@ -1492,6 +1493,29 @@ fn unconfined_is_allowed_only_where_the_runner_says_it_is_disposable() {
     }
 }
 
+/// The catalog's probe runs a release it has not yet admitted, so it keeps the
+/// sandbox whatever the sandbox setting of crucible's home says: with that home
+/// setting it off, the mode is still the sandbox, and starting without it still
+/// needs a disposable runner.
+#[test]
+fn the_probe_keeps_the_sandbox_where_the_home_turns_the_setting_off() {
+    let sample = super::super::sample::Sample::new("probe-setting-off");
+    let off = sample.user(r#"{"sandbox": {"enabled": false}}"#);
+    assert!(!off.sandbox_enabled(), "the home's file was read");
+    let home = sample
+        .user_file()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .expect("the home holding the user file");
+    let lookup =
+        |name: &str| (name == crucible_config::HOME).then(|| home.clone().into_os_string());
+
+    assert_eq!(moded(false, &lookup), Ok(Mode::CONFINED));
+    let refused = moded(true, &lookup).expect_err("not a disposable runner");
+    assert!(refused.contains("CI is true"), "{refused}");
+    assert!(refused.contains("--unconfined"), "{refused}");
+}
+
 /// A method that needs a real terminal is a way the agent signs in, listed
 /// with the others rather than left out of the door's answer.
 #[test]
@@ -1679,4 +1703,134 @@ fn a_commands_line_is_marked_whatever_it_holds() {
             );
         }
     }
+}
+
+/// `search` marks an agent whose own program was found on `PATH` with the
+/// path its links lead to and the command that tries it, and writes the
+/// user's own Antigravity after the catalog's agents with its note, each
+/// path escaped and each kept only where its name holds what is searched for.
+#[test]
+fn search_marks_a_program_of_your_own_found_on_path() {
+    let goose = Listed {
+        agent: AgentKey::new("goose").expect("an agent key"),
+        offered: vec!["1.0.0".into()],
+        unoffered: None,
+        license: "Apache-2.0".into(),
+        terms: None,
+        caution: None,
+        installed: Ok(Vec::new()),
+        keeps_no_sign_in: false,
+        registry: false,
+        probed: None,
+        own: Some(PathBuf::from("/opt/tools/goose\u{1b}")),
+    };
+    let antigravity = OwnAntigravity {
+        agent: AgentKey::new("antigravity").expect("an agent key"),
+        program: PathBuf::from("/opt/tools/agy"),
+        note: "A note.",
+    };
+
+    let every = listing(
+        std::slice::from_ref(&goose),
+        Some(&antigravity),
+        false,
+        None,
+    );
+    let matched = listing(
+        std::slice::from_ref(&goose),
+        Some(&antigravity),
+        false,
+        Some("GOO"),
+    );
+
+    assert_eq!(
+        every,
+        "goose: offers 1.0.0; not installed; your own at /opt/tools/goose\\u{1b} (crucible \
+         agents try goose)\nantigravity: your own at /opt/tools/agy (crucible agents try \
+         antigravity). A note.\n"
+    );
+    assert_eq!(
+        matched,
+        "goose: offers 1.0.0; not installed; your own at /opt/tools/goose\\u{1b} (crucible \
+         agents try goose)\n"
+    );
+}
+
+/// `search` says of an agent crucible installs no version of, listed because
+/// the user's own program of it was found on `PATH`, that it offers nothing
+/// crucible installs and why, escaped, beside that program and the command
+/// that tries it.
+#[test]
+fn search_says_why_an_unhashed_entry_of_your_own_offers_nothing() {
+    use crucible_external_harnesses::catalog::registry::Unoffered;
+
+    let unhashed = Unoffered::Unhashed {
+        id: AgentKey::new("cursor").expect("an agent key"),
+        platform: "linux-x86_64".into(),
+    }
+    .to_string();
+    let cursor = Listed {
+        agent: AgentKey::new("cursor").expect("an agent key"),
+        offered: Vec::new(),
+        unoffered: Some(unhashed.as_str().into()),
+        license: "Proprietary".into(),
+        terms: None,
+        caution: None,
+        installed: Ok(Vec::new()),
+        keeps_no_sign_in: true,
+        registry: true,
+        probed: None,
+        own: Some(PathBuf::from("/opt/tools/cursor-agent")),
+    };
+    let hostile = Listed {
+        agent: AgentKey::new("zipped").expect("an agent key"),
+        unoffered: Some("its archive is agent.rar\u{1b}".into()),
+        own: Some(PathBuf::from("/opt/tools/zipped")),
+        ..cursor.clone()
+    };
+
+    let said = listing(&[cursor, hostile], None, false, None);
+
+    assert_eq!(
+        said,
+        format!(
+            "cursor: offers nothing crucible installs: {unhashed}; not installed; your own at \
+             /opt/tools/cursor-agent (crucible agents try cursor)\nzipped: offers nothing \
+             crucible installs: its archive is agent.rar\\u{{1b}}; not installed; your own at \
+             /opt/tools/zipped (crucible agents try zipped)\n"
+        )
+    );
+}
+
+/// Fails where a try refused beside a configured instance of the agent says
+/// no program of the user's own was found, rather than the door's reason
+/// naming that instance; or where one with no program found stops saying so.
+#[test]
+fn a_try_beside_a_configured_instance_says_why_and_one_unfound_says_path() {
+    let beside = taken(
+        "goose",
+        OwnProgram::Beside {
+            program: PathBuf::from("/opt/tools/goose"),
+            instance: "work".into(),
+        },
+    );
+    let unfound = taken("goose", OwnProgram::Unfound);
+
+    assert_eq!(
+        beside,
+        Err(
+            "Your own goose at /opt/tools/goose could not be tried (the instance work \
+             configured for it runs another program, and no second one is written beside it), \
+             so nothing was written."
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        unfound,
+        Err(
+            "no program of your own for goose was found on PATH outside crucible's install \
+             store, so nothing was tried"
+                .to_owned()
+        )
+    );
 }

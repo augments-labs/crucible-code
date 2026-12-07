@@ -207,7 +207,9 @@ fn kimi_product_names_keep_their_wire_identifiers_and_effort_sets() {
 #[test]
 fn deepseek_rows_show_the_version_its_pricing_page_names() {
     // `deepseek-flash` names no version, and the model behind it changes
-    // when DeepSeek upgrades it, so the row says which one it is now.
+    // when DeepSeek upgrades it, so the row says which one it is now, spelled
+    // the way the wire spells its names. The wire name stays what DeepSeek's
+    // API takes.
     let deepseek = serving("deepseek");
     let offered: Vec<_> = deepseek
         .models
@@ -218,9 +220,61 @@ fn deepseek_rows_show_the_version_its_pricing_page_names() {
     assert_eq!(
         offered,
         [
-            ("deepseek-flash", "DeepSeek-V4.1-Flash-1017"),
-            ("deepseek-v4-pro", "DeepSeek-V4-Pro-0813"),
+            ("deepseek-flash", "deepseek-v4.1-flash-1017"),
+            ("deepseek-v4-pro", "deepseek-v4-pro-0813"),
         ]
+    );
+    // What a client is told a usage group is called.
+    assert_eq!(
+        model_shown("deepseek", "deepseek-flash"),
+        Some("deepseek-v4.1-flash-1017")
+    );
+    assert_eq!(
+        model_shown("deepseek", "deepseek-v4-pro"),
+        Some("deepseek-v4-pro-0813")
+    );
+}
+
+/// The OpenAI models offered with no price on the published API, each beside
+/// why: one OpenAI's own pages do not price. Every other offered model must be
+/// priced.
+const UNPRICED_OPENAI: &[(&str, &str)] = &[];
+
+#[test]
+fn every_offered_openai_model_is_priced_or_says_why_not() {
+    // The offer list and the price records are written in different crates,
+    // and a model offered with no record runs while `/usage` reads `not
+    // priced`. It is asked on the newest day a record was read, so a record
+    // reviewed since an older day is never read as missing.
+    let openai = serving("openai");
+    let provider = built(openai, &Settings::default());
+    let unpriced: Vec<&str> = openai
+        .models
+        .iter()
+        .map(|model| model.name)
+        .filter(|&name| {
+            let record = provider.prompt_cache_capabilities(name);
+            provider
+                .prompt_cache_pricing(
+                    name,
+                    record.model_revision(),
+                    Some(64_000),
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::ProviderDefault,
+                    ),
+                    OpenAi::prices_reviewed(),
+                )
+                .expect("a compiled record is never ambiguous")
+                .is_none()
+        })
+        .collect();
+    let excused: Vec<&str> = UNPRICED_OPENAI.iter().map(|&(name, _)| name).collect();
+
+    assert_eq!(
+        unpriced, excused,
+        "offered with no price on the published API on the newest day in \
+         `PRICES_REVIEWED`: give the model a record in force on that day, or list \
+         it in `UNPRICED_OPENAI` with why"
     );
 }
 
@@ -1166,7 +1220,9 @@ fn every_offered_model_keeps_its_own_reviewed_cache_record_through_the_registry(
                     model.name,
                     revision.into(),
                     Some(64_000),
-                    PromptCacheRetentionClass::ProviderDefault,
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::ProviderDefault,
+                    ),
                     REVIEWED,
                 )
                 .expect("a compiled record is never ambiguous");
@@ -1213,7 +1269,9 @@ fn a_configured_address_leaves_every_offered_models_cache_record_unknown() {
                         model.name,
                         Some(model.name),
                         Some(64_000),
-                        PromptCacheRetentionClass::ProviderDefault,
+                        crucible_models::PromptCachePricedRetention::NotSelected(
+                            PromptCacheRetentionClass::ProviderDefault
+                        ),
                         REVIEWED,
                     )
                     .expect("a compiled record is never ambiguous"),

@@ -187,8 +187,11 @@
 //! stopped is. The runs are known only to the conversation that made
 //! them, through the steps it lent, so a launcher lent with none is refused as
 //! no conversation. A sign-in link the agent prints is told to
-//! [`Watching::link`] as the agent's wire passed it. A method the agent runs
-//! as a command with no real terminal is started only where the front end lent
+//! [`Watching::link`] as the agent's wire passed it. The user's own program
+//! is run by no sign-in command at all ([`Unpiped::OwnProgram`]), refused
+//! before anything is asked or started with its entry's description, since
+//! that command is its own and not a program of a version crucible installed.
+//! A method the agent runs as a command with no real terminal is started only where the front end lent
 //! [`Watching::sign_in`], since someone must read what it says and answer it:
 //! with nothing lent it is refused saying a terminal is needed, before the
 //! route is asked or anything started. A method that needs a real terminal is
@@ -217,6 +220,20 @@
 //! listing says of an agent whose entry names neither such a place nor a
 //! variable that a sign-in made under the sandbox is not kept
 //! ([`Listed::keeps_no_sign_in`]).
+//!
+//! A try of the user's own program of an agent, a catalog agent's or
+//! Antigravity's, finds it as a conversation's launch would, so it is refused
+//! where no conversation lent the steps that find it
+//! ([`AgentsError::Untried`]). The door finds the program as a launch of the
+//! instance that runs it, or of a new one where none of the agent is
+//! configured, would, as `/login` offers it, and refuses where that is not the
+//! program the move named, where an instance of the agent runs another, or
+//! where its directory is one an agent may not be given; it then asks its own
+//! yes, with what the program is, what it is given and what it can read. A try
+//! starts, probes and admits nothing: the program is used as found, a new
+//! instance is written under a name of its own only after the yes, and a
+//! launch of the instance is what first starts it. A refusal, a no, or a write
+//! that fails writes nothing.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -228,8 +245,8 @@ pub use crate::launching::{HandoverFailed, SignInTerminal};
 use crucible_auth::Store as Credentials;
 use crucible_client_api::bounds::ITEMS;
 use crucible_client_api::{
-    Capability, Choice, Command, Decision, ErrorCode, InstallProgress, Name, Pending, Refusal,
-    Request, Text,
+    Capabilities, Capability, Choice, Command, Correlation, Decision, ErrorCode, InstallProgress,
+    Name, Pending, Refusal, Request, Text,
 };
 use crucible_config::{AgentUpdate, Cloud, ConfigError, Driver, ExternalAgent, Home, Settings};
 /// A line a sign-in command said, as a channel is given it.
@@ -263,19 +280,26 @@ use super::accounts;
 use super::deciding::{self, Confirmation, Front, Shown, mint, turned_away};
 use crate::agent_download::{self, DownloadError, Landing};
 use crate::backends::{
-    AgentRow, CatalogRow, REGISTRY, Unbelieved, believed_registry, believed_registry_row,
-    believed_row, kept_word,
+    AgentRow, CatalogRow, REGISTRY, Sandboxing, Started, Unbelieved, believed_registry,
+    believed_registry_row, believed_row, kept_word,
 };
 use crate::catalog_fetch::{self, FetchError, RegistryRead, RegistrySource, Source, Trigger};
 use crate::content_use::{self, Consent, agent_route};
 use crate::launching::{
     self, Agent, Launcher, Steps, Unlaunched, Unpiped, Unscripted, Unsmoked, quoted,
 };
+use crate::own_program::Unowned;
+use crate::probing::Confinement;
 use crate::providers::{Rows, Unnamed};
 use crate::remember::{self, RememberError};
 use crate::services::Services;
+pub(super) use trying::own_of;
+use trying::{own_antigravity, own_refusal};
 
-/// The most catalog agents a listing names; one with more says so.
+mod trying;
+
+/// The most catalog agents a listing names, offered or listed only as the
+/// user's own program; one with more says so.
 pub const LISTED: usize = 32;
 
 /// The most bytes a key typed for an agent may have.
@@ -334,6 +358,12 @@ pub struct Listed {
     pub agent: AgentKey,
     /// The versions offered for this platform, newest source first.
     pub offered: Vec<Box<str>>,
+    /// Why crucible installs no version of it, where its entry has a target
+    /// for this platform that crucible does not install, or is published only
+    /// as a package: such a row is listed only where the user's own program
+    /// of it was found, offers no version, and is reached only as that
+    /// program.
+    pub unoffered: Option<Box<str>>,
     /// The licence of the newest offered.
     pub license: Box<str>,
     /// Where its terms are published, where it has any.
@@ -353,6 +383,35 @@ pub struct Listed {
     /// The probe record the newest offered version was installed under, where
     /// it is a registry release installed under one.
     pub probed: Option<Probe>,
+    /// The path the user's own program of it leads to, where the door was
+    /// lent a conversation's steps and found one on their `PATH` as a try of
+    /// it finds one: the program a configured instance of it runs, else the
+    /// one its entry's guessed name finds. Nothing is started to find it.
+    pub own: Option<PathBuf>,
+}
+
+/// What a list of only the agents crucible installs says beside the rows it
+/// keeps, which leaves out each agent listed only as the user's own program.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Installable {
+    /// Whether an agent crucible installs a version of was past the most a
+    /// listing names.
+    pub more: bool,
+    /// Whether the registry line stands beside those rows alone: one of them
+    /// is the ACP Registry's, or its index could not be read or verified.
+    pub registry: bool,
+}
+
+/// The user's own Antigravity, found on the `PATH` a conversation's steps
+/// look on, as a listing names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnAntigravity {
+    /// The key a try of it names it by.
+    pub agent: AgentKey,
+    /// The path its links lead to.
+    pub program: PathBuf,
+    /// What it sees of the sign-in it keeps, as it would be launched now.
+    pub note: &'static str,
 }
 
 /// Which move a confirmed switch was.
@@ -380,6 +439,8 @@ pub enum Outcome {
         agents: Vec<Listed>,
         /// Whether there were more than are named.
         more: bool,
+        /// What a list of only the agents crucible installs says of these.
+        installable: Installable,
         /// Why the catalog was not refreshed first, where it was not: what is
         /// named is what was believed before.
         unrefreshed: Option<FetchError>,
@@ -388,6 +449,9 @@ pub enum Outcome {
         /// why it was the cached one where it was not verified, or why none
         /// could be read.
         registry: Option<Box<str>>,
+        /// The user's own Antigravity, where the door was lent a
+        /// conversation's steps and found one.
+        antigravity: Option<OwnAntigravity>,
     },
     /// Nobody said yes, so nothing was fetched or changed.
     Undecided,
@@ -452,6 +516,17 @@ pub enum Outcome {
         /// The method, by its id.
         method: Box<str>,
     },
+    /// The user's own program of the agent was taken as found, and an
+    /// instance runs it: the one written for it, or the one that already ran
+    /// it.
+    Tried {
+        /// The agent.
+        agent: AgentKey,
+        /// The instance that runs it.
+        instance: Box<str>,
+        /// The canonical path of the program.
+        program: PathBuf,
+    },
     /// The installed versions, each hashed against its receipt, with a
     /// registry receipt's source and probe record checked too.
     Verified {
@@ -494,6 +569,17 @@ pub enum AgentsError {
     /// The catalog offers no release of the agent for this platform.
     #[error("the catalog offers no release of {0} for this platform")]
     Unlisted(AgentKey),
+    /// The user's own program of the agent was not taken for it, and nothing
+    /// was written.
+    #[error("{}", own_refusal(.agent, .program, .why))]
+    Own {
+        /// The agent.
+        agent: AgentKey,
+        /// The program, as it was asked to be tried.
+        program: PathBuf,
+        /// Why not.
+        why: Box<Unowned>,
+    },
     /// No signed catalog offers it, and the ACP Registry was not read or was
     /// not verified: the line says which.
     #[error("no agent catalog offers {agent} {version}; {why}")]
@@ -717,6 +803,14 @@ pub enum AgentsError {
          nothing was started"
     )]
     Conversation(Box<str>),
+    /// Trying the user's own program of the agent finds it as a
+    /// conversation's launch would, and no conversation lent the steps that
+    /// find it.
+    #[error(
+        "trying your own {0} finds it as a conversation's launch would, and no \
+         conversation lent the steps that find it; nothing was written"
+    )]
+    Untried(AgentKey),
     /// The method's key has no name to be kept under.
     #[error(transparent)]
     Unnamed(#[from] Unnamed),
@@ -792,8 +886,9 @@ pub async fn run(
         None => return Ok(Outcome::Refused(ErrorCode::Busy.into())),
     }
     let agent = match command {
-        // A listing names no agent, and a sign-in names an instance instead.
-        Command::AgentCatalog | Command::SignInAgent { .. } => None,
+        // A listing names no agent, a sign-in names an instance instead, and a
+        // try is told its agent below.
+        Command::AgentCatalog | Command::SignInAgent { .. } | Command::TryOwnAgent { .. } => None,
         Command::InstallAgent { agent, .. }
         | Command::AddAgent { agent, .. }
         | Command::UpdateAgent { agent }
@@ -805,46 +900,14 @@ pub async fn run(
         },
         _ => return Ok(Outcome::Refused(ErrorCode::Busy.into())),
     };
-    let state = catalog_fetch::state_in(shelf.home.path());
-    let unrefreshed = catalog_fetch::refresh(&state, &shelf.catalog, Trigger::Opening)
-        .await
-        .err();
-    // Only a command that offers, installs, updates or rolls back an agent
-    // reads the registry; the cache is reused for its five minutes, and a
-    // failure is carried as the line the listing shows.
-    let (registry, registry_notice) = if needs_registry(command) {
-        match &shelf.registry {
-            Some(source) => {
-                match catalog_fetch::registry(shelf.home.path(), source, SystemTime::now()).await {
-                    Ok(view) => {
-                        let notice = view.unverified.clone();
-                        (Some(view), notice)
-                    }
-                    Err(why) => (None, Some(why.to_string().into())),
-                }
-            }
-            None => (None, None),
-        }
-    } else {
-        (None, None)
-    };
-    let settings = Settings::read_home(shelf.home)?;
-    let door = Door {
-        request,
-        shelf,
-        trust: Trust::load(&state, SystemTime::now()),
-        store: Store::new(shelf.home.path().join("programs")),
-        registry,
-        registry_notice,
-        user: crucible_config::user(shelf.home),
-        instances: settings.external_agents(),
-        // The user's own file alone: a checkout cannot ask for this.
-        standing: settings.agent_update() == AgentUpdate::Reviewed,
-    };
+    let (door, unrefreshed) = opened(request, shelf).await?;
     if let Command::SignInAgent { instance, method } = command {
         return door
             .sign_in(instance.as_str(), method.as_str(), front, &watching)
             .await;
+    }
+    if let Command::TryOwnAgent { agent, program } = command {
+        return door.try_own(agent.as_str(), program, front).await;
     }
     let Some(agent) = agent else {
         return Ok(door.listing(unrefreshed));
@@ -914,6 +977,121 @@ pub async fn run(
         Command::VerifyAgent { .. } => door.verify(agent),
         _ => Ok(Outcome::Refused(ErrorCode::Busy.into())),
     }
+}
+
+/// The door `request` is carried out with, lent `shelf`, once the catalog
+/// was fetched as a person asking for it and, for a command that offers,
+/// installs, updates or rolls back an agent, the registry read; and why the
+/// catalog was not refreshed, where it was not.
+///
+/// # Errors
+///
+/// [`AgentsError::Config`] where the configuration cannot be read.
+async fn opened<'a>(
+    request: &'a Request,
+    shelf: &'a Shelf<'a>,
+) -> Result<(Door<'a>, Option<FetchError>), AgentsError> {
+    let state = catalog_fetch::state_in(shelf.home.path());
+    let unrefreshed = catalog_fetch::refresh(&state, &shelf.catalog, Trigger::Opening)
+        .await
+        .err();
+    // Only a command that offers, installs, updates or rolls back an agent
+    // reads the registry; the cache is reused for its five minutes, and a
+    // failure is carried as the line the listing shows.
+    let (registry, registry_notice) = if needs_registry(request.command()) {
+        match &shelf.registry {
+            Some(source) => {
+                match catalog_fetch::registry(shelf.home.path(), source, SystemTime::now()).await {
+                    Ok(view) => {
+                        let notice = view.unverified.clone();
+                        (Some(view), notice)
+                    }
+                    Err(why) => (None, Some(why.to_string().into())),
+                }
+            }
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let settings = Settings::read_home(shelf.home)?;
+    let door = Door {
+        request,
+        shelf,
+        trust: Trust::load(&state, SystemTime::now()),
+        store: Store::new(shelf.home.path().join("programs")),
+        registry,
+        registry_notice,
+        user: crucible_config::user(shelf.home),
+        instances: settings.external_agents(),
+        // The user's own file alone: a checkout cannot ask for this.
+        standing: settings.agent_update() == AgentUpdate::Reviewed,
+        // No install asks to run unconfined, which is the one mode that can
+        // be refused; were it refused, the sandbox would be required.
+        probe: crate::probing::Mode::under(&settings, false, &|_| None)
+            .unwrap_or(crate::probing::Mode::CONFINED),
+    };
+    Ok((door, unrefreshed))
+}
+
+/// What the door finds of the user's own program of one agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnProgram {
+    /// The path the program's links lead to, as a try of it takes it.
+    Found(PathBuf),
+    /// The user's own program of the agent is found, leading to `program`,
+    /// but the instance `instance` of the agent is configured and runs
+    /// another program, so a try of it is refused as [`refused_beside`] says:
+    /// `/login` offers no second instance beside one configured.
+    Beside {
+        /// The path the program's links lead to.
+        program: PathBuf,
+        /// The configured instance's name, as the configuration spells it.
+        instance: Box<str>,
+    },
+    /// The agent is offered, or is Antigravity, but no program of the user's
+    /// own is found for it.
+    Unfound,
+    /// Neither the signed catalog nor the ACP Registry offers an agent of
+    /// that name.
+    Unlisted,
+}
+
+/// The door's refusal of a try of the user's own `program` of `agent`, which
+/// writes nothing, where the instance `instance` of the agent is configured
+/// and runs another program.
+pub fn refused_beside(agent: AgentKey, program: PathBuf, instance: &str) -> AgentsError {
+    AgentsError::Own {
+        agent,
+        program,
+        why: Box::new(Unowned::Beside(quoted(instance).into())),
+    }
+}
+
+/// The user's own program of `agent` the door, lent `shelf`, would try: found
+/// for that one agent as a listing finds it for each row it shows, after the
+/// same fetch of the catalog and read of the registry, so an agent past what a
+/// listing shows is found as one within it. Nothing is started or written.
+///
+/// # Errors
+///
+/// [`AgentsError::Untried`] where `shelf` lent no steps to find the program
+/// with as a launch would, and [`AgentsError::Config`] where the configuration
+/// cannot be read.
+pub async fn own_program(shelf: &Shelf<'_>, agent: &str) -> Result<OwnProgram, AgentsError> {
+    let Ok(key) = AgentKey::new(agent) else {
+        return Ok(OwnProgram::Unlisted);
+    };
+    let steps = shelf
+        .steps
+        .ok_or_else(|| AgentsError::Untried(key.clone()))?;
+    let request = Request::new(
+        Capabilities::none().with(Capability::Install),
+        Correlation::new(1),
+        Command::AgentCatalog,
+    );
+    let (door, _) = opened(&request, shelf).await?;
+    Ok(door.own_program(&steps.trying(), &key))
 }
 
 /// Whether `command` may offer, install, update or roll back an agent the ACP
@@ -986,6 +1164,21 @@ struct Door<'a> {
     /// stands in for the yes to an update of a release the catalog offers.
     /// Every check that can refuse the release still runs.
     standing: bool,
+    /// How a registry release's install probe holds its program in, as the
+    /// sandbox setting in the user's own file says.
+    probe: crate::probing::Mode,
+}
+
+/// Refuses `method`'s command for the user's own program, which runs its
+/// sign-in command itself in a terminal: none is run for it, since it is no
+/// program of a version crucible installed.
+fn unrun_for_own(row: &AgentRow, method: &AuthMethod) -> Result<(), AgentsError> {
+    match (row, &method.method) {
+        (AgentRow::Catalog(catalog), Method::Terminal { .. }) if catalog.is_own() => {
+            Err(AgentsError::Piped(Unpiped::own_program(method)))
+        }
+        _ => Ok(()),
+    }
 }
 
 impl Door<'_> {
@@ -1070,8 +1263,10 @@ impl Door<'_> {
     /// the native runner is spelled with: the entry that backs a built-in is
     /// that driver's, and is no catalog row.
     fn listing(&self, unrefreshed: Option<FetchError>) -> Outcome {
+        let trying = self.shelf.steps.map(Steps::trying);
         let mut agents: Vec<Listed> = Vec::new();
         let mut more = false;
+        let mut installable = Installable::default();
         for offer in self.trust.offers(None) {
             let key = &offer.entry.key;
             if kept_word(key.as_str()) {
@@ -1083,6 +1278,7 @@ impl Door<'_> {
             }
             if agents.len() == LISTED {
                 more = true;
+                installable.more = true;
                 continue;
             }
             // One agent's store that cannot be read is said on its row, and
@@ -1092,6 +1288,7 @@ impl Door<'_> {
             agents.push(Listed {
                 agent: key.clone(),
                 offered: vec![offer.pin.version],
+                unoffered: None,
                 license: offer.entry.license,
                 terms: offer.entry.terms,
                 caution: offer.entry.caution,
@@ -1099,27 +1296,62 @@ impl Door<'_> {
                 keeps_no_sign_in,
                 registry: false,
                 probed: None,
+                own: trying.as_ref().and_then(|trying| self.own(trying, key)),
             });
         }
         // The ACP Registry's agents, after what the signed catalog offers: a
         // key it lists once is not listed twice, and a key a built-in driver
         // is spelled with gets no registry row.
         let mut from_registry = false;
+        let mut offered_from_registry = false;
         if let Some(view) = &self.registry {
-            for offer in view.index.offers() {
-                let key = &offer.entry().id;
+            for (entry, offer) in view.index.listed() {
+                let key = &entry.id;
                 if kept_word(key.as_str()) || agents.iter().any(|listed| listed.agent == *key) {
                     continue;
                 }
                 if agents.len() == LISTED {
+                    // Past the most a listing names, an entry crucible
+                    // installs no version of is not looked for on `PATH`, and
+                    // is said to be one more, since it may be listed; it is
+                    // never one more to a list of what crucible installs.
                     more = true;
+                    installable.more |= offer.is_ok();
                     continue;
                 }
+                let offer = match offer {
+                    Ok(offer) => offer,
+                    // An entry crucible installs no version of is listed only
+                    // as the user's own program, where one is found.
+                    Err(why) => {
+                        let Some(own) = trying.as_ref().and_then(|trying| self.own(trying, key))
+                        else {
+                            continue;
+                        };
+                        from_registry = true;
+                        agents.push(Listed {
+                            agent: key.clone(),
+                            offered: Vec::new(),
+                            unoffered: Some(why.to_string().into()),
+                            license: entry.license.clone(),
+                            terms: entry.terms.clone(),
+                            caution: None,
+                            installed: self.installed(key),
+                            keeps_no_sign_in: true,
+                            registry: true,
+                            probed: None,
+                            own: Some(own),
+                        });
+                        continue;
+                    }
+                };
                 let probed = self.probed(key, offer.version());
                 from_registry = true;
+                offered_from_registry = true;
                 agents.push(Listed {
                     agent: key.clone(),
                     offered: vec![offer.version().into()],
+                    unoffered: None,
                     license: offer.entry().license.clone(),
                     terms: offer.entry().terms.clone(),
                     caution: None,
@@ -1129,19 +1361,27 @@ impl Door<'_> {
                     keeps_no_sign_in: true,
                     registry: true,
                     probed,
+                    own: trying.as_ref().and_then(|trying| self.own(trying, key)),
                 });
             }
         }
         // A failed read is said even where it lists no agent; an index that
-        // read but offered none keeps the signed screen as it was.
+        // read but listed none keeps the signed screen as it was, and so does
+        // a list of only what crucible installs where none of those is the
+        // registry's.
         let registry = (from_registry || self.registry_notice.is_some())
             .then(|| self.registry_line())
             .flatten();
+        installable.registry = offered_from_registry || self.registry_notice.is_some();
         Outcome::Catalog {
             agents,
             more,
+            installable,
             unrefreshed,
             registry,
+            antigravity: trying
+                .as_ref()
+                .and_then(|trying| own_antigravity(trying, &self.instances)),
         }
     }
 
@@ -1511,6 +1751,7 @@ impl Door<'_> {
             adding: (how == How::Added).then(|| {
                 crucible_config::free_name(agent, self.instances.iter().map(ExternalAgent::name))
             }),
+            probe: self.probe,
         };
         // Only an update can stand on the user's file; any other move is asked.
         // A registry release has no review, so the policy that stands in for
@@ -1538,7 +1779,8 @@ impl Door<'_> {
         // A registry offer's file list is the survey, which is taken after the
         // yes: the one archive is downloaded within the registry's cap, its
         // file list is what the survey wrote, and the vendor's program is run
-        // once in the closed sandbox for the receipt's probe record. A failed
+        // once for the receipt's probe record, in the closed sandbox with the
+        // sandbox setting on and as a plain process with it off. A failed
         // probe installs nothing, so neither a provisional offer nor an
         // unprobed receipt is ever committed.
         if !kept && source == Released::Registry {
@@ -1583,8 +1825,9 @@ impl Door<'_> {
             // The probe starts its own services and runtime, so it runs on a
             // blocking thread of this one rather than inside the turn.
             let root = staging.directory().to_owned();
+            let mode = self.probe;
             let record = tokio::task::spawn_blocking(move || {
-                crate::installing::probed(&root, &entry, crate::probing::BOUND)
+                crate::installing::probed(&root, &entry, mode, crate::probing::BOUND)
             })
             .await
             .map_err(|_| AgentsError::Unsupported("a registry probe that did not finish"))?
@@ -1736,9 +1979,20 @@ impl Door<'_> {
         let entry = &offer.entry;
         let total = plan.total;
         let (key, version) = (entry.key.as_str(), quoted(&offer.pin.version));
+        // With the sandbox setting off the probe starts the program as a plain
+        // process, and the question says so rather than promise a sandbox.
+        let (probing, held) = match plan.probe.confinement() {
+            Confinement::Required | Confinement::Disposable => {
+                ("in the sandbox", "in the closed sandbox")
+            }
+            Confinement::Off => (
+                "as a plain process",
+                "as a plain process, with the sandbox off,",
+            ),
+        };
         let putting = if source == Released::Registry {
             format!(
-                "Download {version}, survey it, run it once in the sandbox to probe it, put it in \
+                "Download {version}, survey it, run it once {probing} to probe it, put it in \
                  place and move the instances named onto it"
             )
         } else {
@@ -1773,12 +2027,10 @@ impl Door<'_> {
             format!("{key} {version}, {total} bytes to download.")
         }];
         if source == Released::Registry {
-            facts.push(
+            facts.push(format!(
                 "Crucible will download the vendor's archive, survey it, and run the vendor's \
-                 program once in the closed sandbox for a probe after your yes; a failed probe \
-                 installs nothing."
-                    .to_owned(),
-            );
+                 program once {held} for a probe after your yes; a failed probe installs nothing."
+            ));
         }
         if let Some(fact) = registry.filter(|_| source == Released::Registry) {
             facts.push(match fact.unverified {
@@ -2211,12 +2463,14 @@ impl Door<'_> {
             .registry
             .clone()
             .or_else(|| catalog_fetch::cached_registry(self.shelf.home.path()).ok());
+        let settings = Settings::read_home(self.shelf.home)?;
+        let here = Here::of(self.shelf.home, &settings);
         let (row, agent, found) = signing(
             &self.trust,
             &self.store,
             registry.as_ref(),
             configured,
-            method,
+            (method, &here),
         )?;
         let signed = |by| {
             Ok(Outcome::SignedIn {
@@ -2225,6 +2479,7 @@ impl Door<'_> {
                 by,
             })
         };
+        unrun_for_own(&row, &found)?;
         let (launcher, by, billed, channel, handover) = match &found.method {
             Method::EnvVar { .. } => {
                 let rows = Rows::production();
@@ -2497,7 +2752,14 @@ pub fn keep_key(home: &Home, instance: &str, method: &str, key: Typed) -> Result
     let trust = Trust::load(&catalog_fetch::state_in(home.path()), SystemTime::now());
     let store = Store::new(home.path().join("programs"));
     let registry = catalog_fetch::cached_registry(home.path()).ok();
-    let (_, agent, found) = signing(&trust, &store, registry.as_ref(), configured, method)?;
+    let here = Here::of(home, &settings);
+    let (_, agent, found) = signing(
+        &trust,
+        &store,
+        registry.as_ref(),
+        configured,
+        (method, &here),
+    )?;
     if !matches!(found.method, Method::EnvVar { .. }) {
         return Err(AgentsError::Keyless(quoted(&found.id).into()));
     }
@@ -2538,9 +2800,10 @@ pub fn sign_in_methods(home: &Home, instance: &str) -> Result<Vec<Box<str>>, Age
     let trust = Trust::load(&catalog_fetch::state_in(home.path()), SystemTime::now());
     let store = Store::new(home.path().join("programs"));
     let registry = catalog_fetch::cached_registry(home.path()).ok();
-    let (row, _) = signing_row(&trust, &store, registry.as_ref(), configured)?;
+    let here = Here::of(home, &settings);
+    let (row, _, started) = signing_row(&trust, &store, registry.as_ref(), configured, &here)?;
     Ok(row
-        .methods()
+        .methods(started)
         .into_iter()
         .map(|offered| offered.id)
         .collect())
@@ -2563,7 +2826,14 @@ pub fn runs_a_command(home: &Home, instance: &str, method: &str) -> Result<bool,
     let trust = Trust::load(&catalog_fetch::state_in(home.path()), SystemTime::now());
     let store = Store::new(home.path().join("programs"));
     let registry = catalog_fetch::cached_registry(home.path()).ok();
-    let (_, _, found) = signing(&trust, &store, registry.as_ref(), configured, method)?;
+    let here = Here::of(home, &settings);
+    let (_, _, found) = signing(
+        &trust,
+        &store,
+        registry.as_ref(),
+        configured,
+        (method, &here),
+    )?;
     Ok(matches!(
         found.method,
         Method::Terminal {
@@ -2650,11 +2920,11 @@ fn signing(
     store: &Store,
     registry: Option<&RegistryRead>,
     instance: &ExternalAgent,
-    method: &str,
+    (method, here): (&str, &Here<'_>),
 ) -> Result<(AgentRow, AgentKey, AuthMethod), AgentsError> {
-    let (row, agent) = signing_row(trust, store, registry, instance)?;
+    let (row, agent, started) = signing_row(trust, store, registry, instance, here)?;
     let found = row
-        .methods()
+        .methods(started)
         .into_iter()
         .find(|offered| *offered.id == *method)
         .ok_or_else(|| AgentsError::NoMethod {
@@ -2697,7 +2967,19 @@ fn signing_row(
     store: &Store,
     registry: Option<&RegistryRead>,
     instance: &ExternalAgent,
-) -> Result<(AgentRow, AgentKey), AgentsError> {
+    here: &Here<'_>,
+) -> Result<(AgentRow, AgentKey, Started), AgentsError> {
+    // The user's own program of a catalog agent signs in as a launch of it is
+    // believed: by the methods its entry gives, with nothing asked of the
+    // program first.
+    if let (Driver::Catalog, Some(key)) = (instance.driver(), instance.agent()) {
+        let state = catalog_fetch::state_in(here.home.path());
+        match crate::own_program::believed(instance, key, &state, |name| std::env::var_os(name)) {
+            Some(Ok((row, _))) => return here.named(AgentRow::Catalog(row), instance),
+            None => {}
+            Some(Err(why)) => return Err(Unlaunched::from(why).into()),
+        }
+    }
     let row = match instance.driver() {
         Driver::Catalog => {
             let key = instance
@@ -2770,9 +3052,58 @@ fn signing_row(
             .ok_or_else(|| AgentsError::Unsigned(quoted(instance.name()).into()))?,
         Driver::Claude => return Err(AgentsError::Unsigned(quoted(instance.name()).into())),
     };
-    let agent = AgentKey::new(row.named())
-        .map_err(|_| AgentsError::Unsigned(quoted(instance.name()).into()))?;
-    Ok((row, agent))
+    here.named(row, instance)
+}
+
+/// Where this door finds a configured instance's program, and the sandbox a
+/// sign-in through it is started under: crucible's home, and the sandbox the
+/// user's own file says, as [`lending_here`] confines one. A checkout's own
+/// file has no say in it, as it has none at this door.
+struct Here<'a> {
+    /// Crucible's home, whose install store says which programs are its own.
+    home: &'a Home,
+    /// The sandbox a sign-in is started under.
+    sandbox: Sandboxing,
+}
+
+impl<'a> Here<'a> {
+    /// The door at `home`, under the sandbox `settings` say.
+    fn of(home: &'a Home, settings: &Settings) -> Self {
+        Self {
+            home,
+            sandbox: Sandboxing {
+                on: settings.sandbox_enabled(),
+                required: settings.sandbox().required_by_project(),
+            },
+        }
+    }
+
+    /// `row`, the configured `instance`'s, with its agent's name and how its
+    /// program, looked for on this process's `PATH`, is started from here.
+    fn named(
+        &self,
+        row: AgentRow,
+        instance: &ExternalAgent,
+    ) -> Result<(AgentRow, AgentKey, Started), AgentsError> {
+        let agent = AgentKey::new(row.named())
+            .map_err(|_| AgentsError::Unsigned(quoted(instance.name()).into()))?;
+        let found = launching::discover(instance.executable(), &row.commands(), |name| {
+            std::env::var_os(name)
+        });
+        let origin = match found {
+            crucible_external_harnesses::Discovery::Found(program) => {
+                launching::Origin::of(&self.home.path().join("programs"), program.path())
+            }
+            crucible_external_harnesses::Discovery::Missing
+            | crucible_external_harnesses::Discovery::NotExecutable(_) => launching::Origin::Stored,
+        };
+        let started = Started {
+            origin,
+            sandbox: self.sandbox,
+            profiled: instance.profile().is_some(),
+        };
+        Ok((row, agent, started))
+    }
 }
 
 /// What downloading `offer`, `tree`, where it has one, and `builts` takes, in
@@ -3600,8 +3931,9 @@ fn written(moving: &[(&ExternalAgent, Version)], left: Vec<String>) -> Written {
 
 /// What a switch found before it asked: whether the version is already in
 /// place, every host its download may contact, the launcher it is
-/// smoke-tested with, or why it is not, and for an add the name the instance
-/// would be written under.
+/// smoke-tested with, or why it is not, for an add the name the instance
+/// would be written under, and how a registry release's probe holds its
+/// program in.
 struct Plan<'a> {
     kept: bool,
     total: u64,
@@ -3609,6 +3941,7 @@ struct Plan<'a> {
     reached: Vec<String>,
     smoking: Result<&'a Launcher<'a>, String>,
     adding: Option<String>,
+    probe: crate::probing::Mode,
 }
 
 /// Each file list `offer` keeps as a catalog asset, fetched from the
@@ -3954,6 +4287,7 @@ mod tests {
             reached: vec!["github.com".to_owned()],
             smoking: Err("no conversation lent a launcher to start it with".to_owned()),
             adding: None,
+            probe: crate::probing::Mode::CONFINED,
         }
     }
 
@@ -3988,6 +4322,36 @@ mod tests {
                 .is_some_and(|(_, does)| does.contains("probe")),
             "{:?}",
             question.choices
+        );
+    }
+
+    #[test]
+    fn a_registry_install_question_with_the_sandbox_off_says_the_probe_runs_as_a_plain_process() {
+        let offer = offered();
+        let fact = registry_fact();
+        let sample = crate::sample::Sample::new("agents-question-sandbox-off");
+        let off = sample.user(r#"{"sandbox": {"enabled": false}}"#);
+        let plan = Plan {
+            probe: crate::probing::Mode::under(&off, false, &|_| None).expect("a mode"),
+            ..plan()
+        };
+
+        let question = Door::installing(
+            &offer,
+            How::Installed,
+            &plan,
+            &[],
+            Released::Registry,
+            Some(&fact),
+        );
+
+        let said = question.facts.join(" ");
+        assert!(said.contains("as a plain process"), "{said}");
+        assert!(!said.contains("sandbox for a probe"), "{said}");
+        let does = question.choices.first().map(|(_, does)| does.as_str());
+        assert!(
+            does.is_some_and(|does| does.contains("run it once as a plain process to probe it")),
+            "{does:?}"
         );
     }
 
@@ -4090,5 +4454,16 @@ mod tests {
         assert!(!reviewed(true, How::Installed, Released::Catalog));
         assert!(!reviewed(false, How::Updated, Released::Catalog));
         assert!(reviewed(true, How::Updated, Released::Catalog));
+    }
+
+    #[test]
+    fn a_try_with_no_conversation_says_so_in_one_sentence() {
+        let agent = AgentKey::new("goose").expect("a key");
+
+        assert_eq!(
+            AgentsError::Untried(agent).to_string(),
+            "trying your own goose finds it as a conversation's launch would, and no \
+             conversation lent the steps that find it; nothing was written"
+        );
     }
 }

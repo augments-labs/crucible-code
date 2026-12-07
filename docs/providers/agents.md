@@ -118,6 +118,60 @@ before your yes. It reaches no provider of crucible's, so no provider's
 `access` is written, and a session on it is resumed by `--continue` and
 `/resume` under the same question if the route has no yes.
 
+**An agent you installed yourself.** Where a catalog or registry agent runs no
+version from crucible's store, its screen looks for your own program of it: the
+one its instance's `executable` names, or, with no instance, the name the
+entry's command goes by, on your `PATH` and outside crucible's `programs`
+directory. Where it finds one, the screen offers *Try your own* ahead of
+*Install*, and shows, before you choose, the path the program's links lead to,
+the agent's key, the arguments and environment it would be started with, and
+what it could read: that its directory is already readable inside the sandbox,
+so nothing is added, or that everything in its directory is readable to it,
+read-only, at every launch under the sandbox, where the network is open to its
+vendor. On Linux it also says the program starts under the sandbox with a
+private home of its own, so a sign-in made there is gone when that start ends.
+Choosing it asks once more, *Try your own `<agent>` at `<path>`?*, with *Try
+it* and *Cancel*, and the yes writes an instance that runs it under
+[`externalAgents`](../configuration/configuration.md#externalagents), its
+`executable` the path the program's links lead to, named by the agent's name,
+or by the name and the next free number where that one is taken; an instance
+already configured to run it is kept as it is. Nothing is started: crucible
+asks the program nothing first and uses it as found. The screen then offers
+*Connect* first, with the sign-ins its entry gives, and says that crucible did
+not review it and uses it as found. A program that does not speak ACP fails
+its first launch, and the line says why.
+`crucible agents try <agent>` does the same with no conversation, asking on the
+terminal (see [its reference](../reference/cli.md#agents-try-agent)), and
+`crucible agents search` marks each agent whose own program it found.
+
+Your own program is given only the variables crucible passes on, its entry's
+own and a key kept for it at `/login` (see below), so a sign-in kept in a
+variable you exported is not seen; on Linux, neither is one kept in a desktop
+keyring or under a relocated `XDG_CONFIG_HOME` or `XDG_DATA_HOME`. On macOS and Windows the sandbox gives it
+no home of its own.
+
+A launch of your own program follows the conversation's sandbox setting, as
+every agent's does: with the sandbox off it starts as a plain local process,
+with nothing about the sandbox consulted, and with it on it starts confined,
+its directory given as below. Where the sandbox is on and cannot run, it is
+refused as any conversation start is.
+
+The directory the program lies in is readable to it whenever it runs under the
+sandbox, with the network open to its vendor, so some directories are never
+given. It is refused where it is your home or contains it, where it is `/`, and
+where it is, lies within or contains a place no agent is made able to write,
+such as `~/.ssh`, crucible's own home or its session logs; `bin`, `.local/bin`
+and `.cargo/bin` in your home may be given, unless crucible's home or its
+session logs are kept in one. On macOS a program under `/opt/homebrew/bin`, and
+on Windows one under a `WindowsApps` directory, is not given yet, since whether
+the sandbox there can read and start what is linked into it has not been
+checked. Your home is judged as written and where its links lead; where it is
+not a full path, or a link in it leads nowhere, no directory is given. A refused
+directory is shown on the screen in place of what the program could read, and a
+try of it says why and runs and writes nothing. With the sandbox off nothing is
+judged of the directory, as no launch then judges it: the screen says so, and a
+try writes the instance.
+
 What crucible runs is the release the catalog crucible most lately believed
 offers at the version the instance's `executable` names. It is read from the
 store and the trust state on this machine each time, so starting crucible, or
@@ -151,12 +205,32 @@ do:
 A release read from the ACP Registry has no review, revocation list or
 anti-rollback. What holds it is the registry's SHA-256, recorded in its receipt,
 and the probe record taken at its install; there is no catalog signature or
-trust state to read. A fresh install accepts a same-version archive the
-registry replaces; an installed version keeps the hash its receipt recorded and
-refuses a different same-version archive until it is removed. A registry release
-whose receipt has no probe record for this machine is not started, and
-`crucible agents probe` takes one.
+trust state to read. With the sandbox setting off, that probe started the
+vendor's program as a plain local process rather than in the sandbox. A fresh
+install accepts a same-version archive the registry replaces; an installed
+version keeps the hash its receipt recorded and refuses a different same-version
+archive until it is removed. A registry release whose receipt has no probe
+record for this machine is not started, and `crucible agents probe` takes one.
 The revocation and trust-state lines above are a signed catalog release's.
+
+A catalog or registry agent runs either as a release crucible installed or as
+your own program. An instance whose `executable` is found outside crucible's
+`programs` directory, as written or on `PATH` under the name its entry's
+command goes by, is your own program for that agent: nothing in it is pinned
+or reviewed, and no hash, receipt or revocation holds it. It is started with
+the arguments and environment the entry gives, at the path its links lead to,
+and is used as found: nothing is asked of it before it starts, even after it
+changed. A program whose path now leads somewhere other than where it was
+found is not started. Every start reads its answer to `initialize` as any
+start does, and one that does not answer with protocol version 1 and its
+capabilities fails with that cause. That it starts proves it speaks ACP, not
+that it is the program the entry describes. The agent's screen shows the name
+and version it gave at that start, or `did not say`, where it reads the
+program signed out. It signs in by the methods its catalog entry gives, a
+registry entry giving none, and crucible runs no sign-in command for it. A key
+you keep at `/login` for one of its entry's key methods is given to it at every
+start, in the variable the entry names, and withheld from what it says, as it
+is to a release crucible installed.
 
 `/logout` lists each agent named under `externalAgents` after the stored
 credentials, as an external agent instance, and `/logout <name>` takes one
@@ -273,7 +347,17 @@ The agents are the binary releases the official ACP Registry publishes for this
 platform, read from its one address within 1 MiB and thirty seconds, and cached
 in crucible's home where the next five minutes reuse it. Only an entry whose
 target for this machine carries a SHA-256 and an archive crucible unpacks is
-offered: one without a hash, or whose archive is another format, is absent. The
+offered. One without a hash, or whose archive is another format, is never
+installed and is left out of this list; `/login` and `crucible agents search`
+list it only as your own program, where its command is found on `PATH`. So is
+an entry with no binary for this machine that the registry publishes only as a
+package for `npx` or `uvx`: crucible never runs a package runner, so its store
+never installs one. The name looked for is the npm package's last path segment
+without its `@<version>`, so `@xai-official/grok@1.0.80` is looked for as
+`grok`, or the Python package without its `==<version>`; a package given any
+other version range, extras, an address or a path, or named after a package
+runner, is looked for under no name and not listed. Your program is started
+with the arguments and environment the package is given, with no runner. The
 registry is not reviewed by Crucible: it has no signature, serial, expiry,
 revocation list or anti-rollback, so an offered version can be withdrawn or
 replaced only by the registry's own change. The list says so beside its agents,
@@ -310,8 +394,10 @@ recorded. The list stands again as the store now stands, with what you had
 typed still in the search.
 
 For a release read from the ACP Registry, your yes also covers running the
-vendor's program once in the closed sandbox after the download, as the probe
-whose answer the receipt records; a probe that fails installs nothing. The
+vendor's program once after the download, as the probe whose answer the
+receipt records: in the closed sandbox with the sandbox setting on, and as a
+plain local process with it off, as it is until you turn it on, which the
+install's question says. A probe that fails installs nothing. The
 receipt written when a version is installed records where it came from: for a
 signed catalog release the review that admitted it, or for a release read from
 the ACP Registry the registry document it was read from, with when the release
@@ -563,18 +649,27 @@ install antigravity`](../reference/cli.md#agents-install-agent-version) asks on
 the terminal, then downloads the newest of them for your platform, checks it is
 that release and puts it under
 `programs/antigravity/` and its version in crucible's home. Where no entry
-names Antigravity, `/login` sets one up run as that release, unless an
-`antigravity` command is on your `PATH`, and where the release is not there yet
-it offers *Install*, which puts it in place as that command does, and says the
-command can be run instead, then *Check again* chosen. An entry you write
+names Antigravity, `/login` sets one up run as that release, unless your own
+program is on your `PATH` as `agy` or `antigravity`. Then, where that release is
+not installed, it asks what to do with your own program, showing what it shows
+of [an agent you installed yourself](#installed-coding-agents) and the note on
+whose sign-in it uses (see below), and offers *Try your own*, *Install* where a
+release is on offer, and *Go back*. *Try your own* asks once more and writes
+an entry that runs it, starting nothing; every start of it is admitted as
+below. `crucible agents try antigravity` does the same with no conversation. A
+client that does not offer installs sets the entry up run as your own program
+without asking. Where both that release is installed and your own program is on your
+`PATH`, `/login` asks which to run, showing each one's path, and chooses
+neither for you. Where the release is not there yet and no program of your own
+is, it offers *Install*, which puts it in place as that command does, and says
+the command can be run instead, then *Check again* chosen. An entry you write
 yourself names its executable, `agy_acp_server.par`, or `agy_acp_server.exe` on
 Windows, with an absolute path. When the catalog offers a newer release, run
 the command again and change the entry's `executable` to the path it prints.
 The agent is admitted as, and started with the arguments of, the release whose
-version directory under `programs/antigravity/` its executable is in; a program
-kept anywhere else is admitted as any release on offer and started with the
-newest one's arguments. A release is downloaded only from a host its catalog
-target lists. A
+version directory under `programs/antigravity/` its executable is in. A
+program anywhere else in crucible's `programs/` directory is refused. A release
+is downloaded only from a host its catalog target lists. A
 release that calls itself another name, or a version the catalog does not
 offer, or no longer offers loading and resuming a session, signing out or its
 usual sign-in, is sent nothing more and refused with a sentence naming what
@@ -583,12 +678,38 @@ crucible's home cannot be read or used, no release is offered: `/login`, a start
 of the agent and the install command say so, naming the file, which you repair
 or remove.
 
+**Your own program.** Google's command-line `agy`, or any program outside
+crucible's `programs/` directory, is run as your own program. An entry whose
+`executable` is `antigravity` or `agy` is found as `agy` on your `PATH`, then
+as `antigravity`; one installed under another name is found when the entry's
+`executable` names it or its path. Of `agy` and `antigravity`, the first that
+can be run is the one tried, so an unrelated program named `agy` on your `PATH`
+is started ahead of Google's `antigravity`; set `executable` to a path to pick
+the one you mean. It is started with the single argument `acp` and uses no
+release, so a trust state that cannot be used does not stop it. A program whose
+file name, without its extension, is `agy_acp_server` or `antigravity`, such as
+`agy_acp_server.par`, `agy_acp_server.exe` or `antigravity.exe`, is the
+exception: it is started as the newest release on offer is, and is refused
+while the trust state cannot be used, as a release is. It is admitted by what
+it answers, never by its name or version: protocol version 1, loading and
+resuming a session, signing out, and the `oauth-personal` sign-in; a program
+that lacks any of these is sent nothing more and refused naming what is
+missing. Without a `profileDir`
+it is given no profile, so it uses the sign-in it keeps in `~/.gemini`, which
+another Google product may share; `/login` says so before you choose it and
+whenever it asks about such an entry. Under the sandbox it does not see that
+sign-in. A business sign-in through crucible needs the store release or a
+`profileDir` you add, which your own program is then started with as a release
+is.
+
 **Its model.** The agent chooses its own, and a `model` or an `effort` in its
 entry is refused, since nothing would read it.
 
-**Its profile.** `profileDir` is required: it is the directory the agent keeps
-its sign-in, files and unpacked runtime under, and its usual home is the one
-the Antigravity IDE signs in under. On macOS and Linux crucible makes it
+**Its profile.** `profileDir` is required for a release in crucible's
+`programs/` directory, and a start of one without it is refused naming the
+key: it is the directory the agent keeps its sign-in, files and unpacked
+runtime under, and its usual home is the one the Antigravity IDE signs in
+under. Your own program needs none (see above). On macOS and Linux crucible makes it
 private to you, readable by your user alone, each time the agent starts. The
 agent is started with an environment of its own: `PATH`, your home, user name,
 locale and time zone, and on Windows the variables that locate the system, and

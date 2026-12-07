@@ -103,8 +103,9 @@ creates isolated user, PID, IPC, UTS and network namespaces, drops capabilities,
 sets no-new-privileges through Bubblewrap, disables nested user namespaces,
 clears the environment, and closes every undeclared file descriptor. Closed
 networking has no usable host, loopback, Unix-socket, DNS, metadata-service or
-inherited-socket route. Killing the namespace owner also kills descendants that
-deliberately leave the original process group or session.
+inherited-socket route, and refuses binding and listening. Killing the
+namespace owner also kills descendants that deliberately leave the original
+process group or session.
 
 On macOS, the production backend uses the built-in Seatbelt framework through
 the fixed `/usr/bin/sandbox-exec` executable. The launcher must be root-owned
@@ -311,29 +312,28 @@ persistence and snapshot requests still require an enforcing implementation.
 | `usage` | observed | observed | observed | observed |
 
 A capability being enforced says what a backend *can* apply, not what the
-default policy asks for. With confinement enabled, Linux's standard policy states
-`cpu_limit` at one hour per process and `open_file_limit` at 4096. Windows
-states one hour of aggregate Job processor time and no handle-count limit.
-macOS states only the open-file ceiling because its catchable CPU signal is not
-a hard boundary. `bash` adds
-`command_time_limit`, `output_limit` and `concurrency_limit` for the one command
-it is running. An installed coding agent that answers a conversation's turns
-lives as long as the conversation, so it is held to no processor-time, command
-time or output ceiling; its account steps are. `memory_limit` is enforced but not asked for: the knob is the
-address space a process may map rather than the memory it uses, and runtimes
-that reserve enormously and touch little would be refused by any ceiling low
-enough to catch a real runaway. `disk_limit` is one total across everything a
-run with no writable host root can write: its root, `/tmp` and its home share
-one sized mount, and `/dev` is read-only. That mount is sized in whole pages,
-so the ceiling is held to the whole pages under it, rounded down, and one under
-a single page is refused. Under a ceiling, setting an extended
-attribute fails with a permission error, because the mount's size does not
-count an attribute's value, and so does `io_uring`, which could set one. A run
-that can write to any host path, through a writable filesystem rule (the
-workspace or any other writable directory a configuration grants) or a writable
-manifest mount, would write where no such mount counts, so Linux refuses a
-ceiling for it, and on a host whose Bubblewrap does not list `--size` it claims
-none at all. Elsewhere
+default policy asks for. With confinement enabled, Linux's standard policy
+states `cpu_limit` at one hour per process and `open_file_limit` at 4096.
+Windows states one hour of aggregate Job processor time and no handle-count
+limit. macOS states only the open-file ceiling because its catchable CPU signal
+is not a hard boundary. `bash` adds `command_time_limit`, `output_limit` and
+`concurrency_limit` for the one command it is running. An installed coding agent
+that answers a conversation's turns lives as long as the conversation, so it is
+held to no processor-time, command time or output ceiling; its account steps
+are. `memory_limit` is enforced but not asked for: the knob is the address space
+a process may map rather than the memory it uses, and runtimes that reserve
+enormously and touch little would be refused by any ceiling low enough to catch
+a real runaway. `disk_limit` is one total across everything a run with no
+writable host root can write: its root, `/tmp` and its home share one sized
+mount, and `/dev` is read-only. That mount is sized in whole pages, so the
+ceiling is held to the whole pages under it, rounded down, and one under a
+single page is refused. Under a ceiling, setting an extended attribute fails
+with a permission error, because the mount's size does not count an attribute's
+value, and so does `io_uring`, which could set one. A run that can write to any
+host path, through a writable filesystem rule (the workspace or any other
+writable directory a configuration grants) or a writable manifest mount, would
+write where no such mount counts, so Linux refuses a ceiling for it, and on a
+host whose Bubblewrap does not list `--size` it claims none at all. Elsewhere
 `disk_limit` is unsupported, and a policy may not ask for a ceiling its backend
 cannot apply, which is also why disabling confinement takes the two confining
 ceilings off with it, rather than carrying numbers the compatibility backend
@@ -481,12 +481,14 @@ and neither rule applies to it.
 A release read from the ACP Registry has no review, revocation list or
 anti-rollback. There is no catalog signature or trust state for it: the
 registry's SHA-256, recorded in its receipt, and the probe record taken at its
-install are what hold it. A fresh install accepts a same-version archive the
-registry replaces; an installed version keeps the hash its receipt recorded and
-refuses a different same-version archive until it is removed. A receipt without
-that probe record for this machine is not started; `crucible agents probe`
-takes one. The revocation and trust-state rule above is a signed catalog
-release's.
+install are what hold it. That probe runs under the sandbox setting: with it on,
+in the sandbox with the network closed, and refused where this machine's sandbox
+cannot close it; with it off, as a plain local process. A fresh install accepts
+a same-version archive the registry replaces; an installed version keeps the
+hash its receipt recorded and refuses a different same-version archive until it
+is removed. A receipt without that probe record for this machine is not started;
+`crucible agents probe` takes one. The revocation and trust-state rule above is
+a signed catalog release's.
 
 Its consent and its network are the registry's relaxations. Its install is
 asked about under the generic warning that its vendor has not stated what it
@@ -548,6 +550,44 @@ registry release's probe record, merged with the shell's allowlist of passed
 variables, starting from a cleared
 environment, and it is run from the version installed, which stays read-only
 for the agent's other runs.
+
+A program you installed yourself and configured as a catalog or registry
+agent, one outside `programs`, is used as found: nothing is asked of it before
+it starts, and it is started under the conversation's sandbox setting, as every
+agent is. With the sandbox off it starts as a plain local process. With it on
+it starts confined, with nothing of yours readable but the directory it lies
+in, and where the sandbox is on and cannot run it is refused as any
+conversation start is. Everything in the program's directory is readable to it
+at every launch under the sandbox, where the network is open to its vendor.
+That directory is refused when it is your home or `/`, or is, lies within or
+contains a place no agent is made able to write, such as `~/.ssh` or
+crucible's home; `bin`, `.local/bin` and `.cargo/bin` in your home may
+themselves be read, unless crucible's home or its session logs are kept in
+one. Your home here is your own, the one crucible itself was started with
+(`HOME`, or `USERPROFILE` on Windows), even where the agent's entry gives the
+program a home of its own; where crucible knows no home of yours, a program
+whose directory would be judged is not started. Your home is judged both as
+written and where its links lead, and where it is not a full path or a link in
+it leads nowhere, no program's directory is given. A directory the sandbox
+already lets every program read, such as `/usr/bin`, gets no rule of its own,
+and any other is given read-only, never writable.
+
+The program is started at the path its links lead to, and one whose path leads
+elsewhere than where it was found is not started. Every start's answer to
+`initialize` is held to protocol version 1 and its capabilities, and one that
+does not hold fails that start with its cause. On Linux every launch under the
+sandbox runs with the sandbox's private home as `HOME`; on macOS and Windows
+the sandbox gives it none.
+
+Google's own `agy` or `antigravity`, run under the sandbox with no
+`profileDir`, cannot read the sign-in it keeps in `~/.gemini`, so it starts
+signed out. `/login` offers it no Google account or key, and a turn that fails
+for want of a sign-in names two ways instead of `/login`. On Linux a sign-in
+made under the sandbox would live on its private home and be gone when that
+start ends. Turning the sandbox off lets it read `~/.gemini`, and removes
+confinement from every command and agent in the conversation, not only from
+Antigravity; it is not offered where a project requires the sandbox. The store
+release keeps its sign-in in a profile directory of its own and needs neither.
 
 ## Environment and credentials
 

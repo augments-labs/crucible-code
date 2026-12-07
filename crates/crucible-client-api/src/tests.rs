@@ -109,7 +109,7 @@ const KEYS: [&str; 82] = [
 ];
 
 /// Further field names, kept apart so neither list outgrows a screen.
-const MORE_KEYS: [&str; 69] = [
+const MORE_KEYS: [&str; 71] = [
     "era",
     "image",
     "path",
@@ -125,6 +125,7 @@ const MORE_KEYS: [&str; 69] = [
     "api_ms",
     "cache_read",
     "cache_write",
+    "cache_write_extended",
     "context",
     "cost",
     "currency",
@@ -179,6 +180,9 @@ const MORE_KEYS: [&str; 69] = [
     "external",
     "onto",
     "action",
+    // The user's own program a try names, as words the person was shown: the
+    // host compares them with the path it finds and never opens them.
+    "program",
 ];
 
 /// The field names of the inspection document, kept apart for the same reason.
@@ -626,6 +630,10 @@ fn commands() -> Vec<Command> {
             instance: name("work"),
             method: name("oauth"),
         },
+        Command::TryOwnAgent {
+            agent: name("example-agent"),
+            program: Text::cut("/usr/local/bin/example"),
+        },
         Command::Exit,
         answer(),
         Command::ShowImage(ImageRef::Answer {
@@ -743,6 +751,12 @@ fn login_outcomes() -> Vec<Outcome> {
             action: AgentAction::SignIn {
                 instance: name("work"),
                 method: name("api-key"),
+            },
+        }),
+        Outcome::Login(LoginOutcome::AgentChosen {
+            action: AgentAction::TryOwn {
+                agent: name("example-agent"),
+                program: Text::cut("/usr/local/bin/example"),
             },
         }),
         Outcome::Logout(LogoutOutcome::CacheHeld(problem())),
@@ -894,6 +908,7 @@ fn usages() -> [Usage; 4] {
         output: 38_100,
         cache_read: 1_210_000,
         cache_write: 92_400,
+        cache_write_extended: 70,
     };
     let counted = Usage {
         used: used.clone(),
@@ -1404,54 +1419,55 @@ const fn era_arm(one: &Era) -> (usize, usize) {
 const fn command_arm(one: &Command) -> (usize, usize) {
     match one {
         Command::Prompt(prompt) => match prompt.author() {
-            Author::Person => (0, 45),
-            Author::Application => (42, 45),
+            Author::Person => (0, 46),
+            Author::Application => (42, 46),
         },
-        Command::Compact => (1, 45),
-        Command::Cancel => (2, 45),
-        Command::Decide(_) => (3, 45),
-        Command::Clear => (4, 45),
-        Command::Resume(_) => (5, 45),
+        Command::Compact => (1, 46),
+        Command::Cancel => (2, 46),
+        Command::Decide(_) => (3, 46),
+        Command::Clear => (4, 46),
+        Command::Resume(_) => (5, 46),
         Command::SelectModel {
             effort: Some(_), ..
-        } => (6, 45),
-        Command::SelectModel { effort: None, .. } => (7, 45),
-        Command::SetEffort(_) => (8, 45),
-        Command::SetMode(_) => (9, 45),
-        Command::CycleMode => (10, 45),
-        Command::Login { .. } => (11, 45),
-        Command::Logout { .. } => (12, 45),
-        Command::InspectCache => (13, 45),
-        Command::CleanCache => (14, 45),
-        Command::Sandbox { enabled: true } => (15, 45),
-        Command::Sandbox { enabled: false } => (16, 45),
-        Command::Theme(Theme::Drawing(_)) => (17, 45),
-        Command::Theme(Theme::Syntax(_)) => (18, 45),
-        Command::Help => (19, 45),
-        Command::ReleaseNotes { version: None } => (20, 45),
-        Command::ReleaseNotes { version: Some(_) } => (21, 45),
-        Command::Exit => (22, 45),
-        Command::SetSpeed(_) => (23, 45),
-        Command::Context => (24, 45),
-        Command::Usage => (25, 45),
-        Command::Setting { .. } => (26, 45),
-        Command::AskLimits => (27, 45),
-        Command::Disconnect { .. } => (28, 45),
-        Command::RemoveIntegration { .. } => (29, 45),
-        Command::SignOut { .. } => (30, 45),
-        Command::Connect { instance: Some(_) } => (31, 45),
-        Command::Connect { instance: None } => (32, 45),
-        Command::AgentCatalog => (33, 45),
-        Command::InstallAgent { .. } => (34, 45),
-        Command::UpdateAgent { .. } => (35, 45),
-        Command::RollbackAgent { .. } => (36, 45),
-        Command::RemoveAgent { .. } => (37, 45),
-        Command::VerifyAgent { .. } => (38, 45),
-        Command::SignInAgent { .. } => (39, 45),
-        Command::AddAgent { .. } => (40, 45),
-        Command::Answer { .. } => (41, 45),
-        Command::ShowImage(ImageRef::Answer { .. }) => (43, 45),
-        Command::ShowImage(ImageRef::Tool { .. }) => (44, 45),
+        } => (6, 46),
+        Command::SelectModel { effort: None, .. } => (7, 46),
+        Command::SetEffort(_) => (8, 46),
+        Command::SetMode(_) => (9, 46),
+        Command::CycleMode => (10, 46),
+        Command::Login { .. } => (11, 46),
+        Command::Logout { .. } => (12, 46),
+        Command::InspectCache => (13, 46),
+        Command::CleanCache => (14, 46),
+        Command::Sandbox { enabled: true } => (15, 46),
+        Command::Sandbox { enabled: false } => (16, 46),
+        Command::Theme(Theme::Drawing(_)) => (17, 46),
+        Command::Theme(Theme::Syntax(_)) => (18, 46),
+        Command::Help => (19, 46),
+        Command::ReleaseNotes { version: None } => (20, 46),
+        Command::ReleaseNotes { version: Some(_) } => (21, 46),
+        Command::Exit => (22, 46),
+        Command::SetSpeed(_) => (23, 46),
+        Command::Context => (24, 46),
+        Command::Usage => (25, 46),
+        Command::Setting { .. } => (26, 46),
+        Command::AskLimits => (27, 46),
+        Command::Disconnect { .. } => (28, 46),
+        Command::RemoveIntegration { .. } => (29, 46),
+        Command::SignOut { .. } => (30, 46),
+        Command::Connect { instance: Some(_) } => (31, 46),
+        Command::Connect { instance: None } => (32, 46),
+        Command::AgentCatalog => (33, 46),
+        Command::InstallAgent { .. } => (34, 46),
+        Command::UpdateAgent { .. } => (35, 46),
+        Command::RollbackAgent { .. } => (36, 46),
+        Command::RemoveAgent { .. } => (37, 46),
+        Command::VerifyAgent { .. } => (38, 46),
+        Command::SignInAgent { .. } => (39, 46),
+        Command::AddAgent { .. } => (40, 46),
+        Command::Answer { .. } => (41, 46),
+        Command::ShowImage(ImageRef::Answer { .. }) => (43, 46),
+        Command::ShowImage(ImageRef::Tool { .. }) => (44, 46),
+        Command::TryOwnAgent { .. } => (45, 46),
     }
 }
 
@@ -2056,7 +2072,7 @@ fn refused(bytes: &[u8]) -> (Option<u64>, ErrorCode) {
 
 #[test]
 fn a_version_this_build_does_not_speak_is_refused_by_name() {
-    for version in [0, 1, 2, 3, 4, 5, 6, 8, 65_535, 65_536, u64::MAX] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 9, 65_535, 65_536, u64::MAX] {
         let frame = with(asking(&json!({"kind": "help"})), "version", json!(version));
         assert_eq!(
             refused(&framed(&frame)),
@@ -2117,9 +2133,9 @@ fn a_frame_that_is_not_one_whole_request_is_malformed() {
         (b"not json".to_vec(), None),
         (b"[1, 2]".to_vec(), None),
         (b"{\"version\": 2".to_vec(), None),
-        (framed(&json!({"version": 7})), None),
+        (framed(&json!({"version": 8})), None),
         (
-            framed(&json!({"version": 7, "capabilities": [], "correlation": -1, "command": {}})),
+            framed(&json!({"version": 8, "capabilities": [], "correlation": -1, "command": {}})),
             None,
         ),
         (
@@ -2142,7 +2158,7 @@ fn a_frame_that_is_not_one_whole_request_is_malformed() {
             Some(41),
         ),
         (
-            framed(&json!({"version": 7, "capabilities": [], "correlation": 41,
+            framed(&json!({"version": 8, "capabilities": [], "correlation": 41,
                 "command": {"kind": "help"}, "also": true})),
             Some(41),
         ),
@@ -2455,10 +2471,10 @@ fn a_field_nobody_asked_for_refuses_the_frame_wherever_it_is_nested() {
 #[test]
 fn a_key_said_twice_is_refused_rather_than_one_of_them_believed() {
     let twice = [
-        r#"{"version":7,"capabilities":[],"correlation":41,"correlation":42,"command":{"kind":"help"}}"#,
-        r#"{"version":7,"capabilities":[],"correlation":41,"command":{"kind":"interrupt","kind":"help"}}"#,
-        r#"{"version":7,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"id":8,"ruling":"allow","lasting":"once"}}}"#,
-        r#"{"version":7,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"ruling":"deny","ruling":"allow","lasting":"once"}}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"correlation":42,"command":{"kind":"help"}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"interrupt","kind":"help"}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"id":8,"ruling":"allow","lasting":"once"}}}"#,
+        r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"decide","decision":{"kind":"ruled","id":7,"ruling":"deny","ruling":"allow","lasting":"once"}}}"#,
     ];
     for frame in twice {
         assert_eq!(
@@ -2468,7 +2484,7 @@ fn a_key_said_twice_is_refused_rather_than_one_of_them_believed() {
         );
     }
 
-    let once = r#"{"version":7,"capabilities":[],"correlation":41,"command":{"kind":"help"}}"#;
+    let once = r#"{"version":8,"capabilities":[],"correlation":41,"command":{"kind":"help"}}"#;
     assert!(Request::decode(once.as_bytes()).is_ok());
 }
 
@@ -2704,7 +2720,7 @@ fn progress_and_a_snapshot_say_their_version_and_another_is_refused_by_name() {
             "{frame}"
         );
 
-        for version in [0, 1, 2, 3, 4, 5, 6, 8, 65_536, u64::MAX] {
+        for version in [0, 1, 2, 3, 4, 5, 6, 7, 9, 65_536, u64::MAX] {
             let other = with(frame.clone(), "version", json!(version));
             assert_eq!(
                 read(&framed(&other)).unwrap_err().code(),
@@ -2908,7 +2924,7 @@ fn the_version_moves_with_what_a_frame_is_made_of() {
     // alone moves that number and this digest, and leaves the revision.
     assert_eq!(
         (Version::CURRENT.number(), digest),
-        (7, 2_577_804_082_294_738_893),
+        (8, 8_294_269_444_414_612_971),
         "what a frame is made of moved. Once a release speaks this contract, \
          move Version::CURRENT with it; then write the pair here.\n{made_of}"
     );
@@ -3169,6 +3185,47 @@ fn limit_a_usage_that_left_limits_out_reads_back_saying_so() {
     assert_eq!(Response::decode(&frame).unwrap(), response);
 }
 
+#[test]
+fn used_carries_the_part_of_its_cache_writes_kept_longer() {
+    let [counted, ..] = usages();
+    assert_eq!(counted.used.cache_write_extended, 70);
+    let response = Response {
+        correlation: Some(Correlation::new(5)),
+        outcome: Outcome::Usage(counted.clone()),
+    };
+    let frame = response.encode().unwrap();
+    let value: Value = serde_json::from_slice(&frame).unwrap();
+    assert_eq!(
+        value.pointer("/outcome/usage/used/cache_write_extended"),
+        Some(&json!(70)),
+        "{value}"
+    );
+    assert_eq!(Response::decode(&frame).unwrap(), response);
+
+    let progress = Progress::Used(counted.used);
+    assert_eq!(
+        Progress::decode(&progress.encode().unwrap()).unwrap(),
+        progress
+    );
+}
+
+#[test]
+fn used_without_the_part_of_its_cache_writes_kept_longer_is_refused() {
+    let [counted, ..] = usages();
+    let frame = Progress::Used(counted.used).encode().unwrap();
+    let mut value: Value = serde_json::from_slice(&frame).unwrap();
+    let used = value
+        .pointer_mut("/used")
+        .and_then(Value::as_object_mut)
+        .unwrap();
+    assert!(used.remove("cache_write_extended").is_some(), "{value}");
+
+    assert_eq!(
+        Progress::decode(&framed(&value)).unwrap_err().code(),
+        ErrorCode::Malformed
+    );
+}
+
 /// A progress frame carrying `limits` as they were written.
 fn limits_frame(limits: &Value) -> Vec<u8> {
     let frame = Progress::Limits(Limits::default()).encode().unwrap();
@@ -3251,7 +3308,7 @@ fn limit_asking_crosses_as_a_command_of_its_own() {
     );
 }
 
-/// The eight commands the agents door serves and no conversation does.
+/// The nine commands the agents door serves and no conversation does.
 fn install_commands() -> Vec<Command> {
     commands()
         .into_iter()
@@ -3290,6 +3347,12 @@ fn each_install_command_crosses_as_a_word_of_its_own_and_reads_back_as_it_was_wr
         (
             "sign_in_agent",
             json!({"kind": "sign_in_agent", "instance": "work", "method": "oauth"}),
+        ),
+        (
+            "try_own_agent",
+            json!({"kind": "try_own_agent", "agent": "example-agent", "program": {
+                "text": "/usr/local/bin/example", "truncated": false
+            }}),
         ),
     ];
 
@@ -3335,6 +3398,14 @@ fn an_install_command_missing_a_field_or_naming_it_wrongly_is_refused() {
         ),
         (
             json!({"kind": "remove_agent", "agent": 7}),
+            ErrorCode::Malformed,
+        ),
+        (
+            json!({"kind": "try_own_agent", "agent": "x"}),
+            ErrorCode::Malformed,
+        ),
+        (
+            json!({"kind": "try_own_agent", "agent": "x", "program": "/usr/local/bin/x"}),
             ErrorCode::Malformed,
         ),
         (
@@ -3424,6 +3495,16 @@ fn an_agent_move_asks_for_it_with_its_own_command() {
             },
             Command::SignInAgent { instance, method },
         ),
+        (
+            AgentAction::TryOwn {
+                agent: name("example-agent"),
+                program: Text::cut("/usr/local/bin/example"),
+            },
+            Command::TryOwnAgent {
+                agent: name("example-agent"),
+                program: Text::cut("/usr/local/bin/example"),
+            },
+        ),
     ] {
         assert_eq!(action.command(), command, "{action:?}");
         assert_eq!(
@@ -3479,6 +3560,17 @@ fn an_agent_move_chosen_crosses_and_reads_back_as_it_was() {
             "kind": "sign_in", "instance": "work", "method": "api-key"
         }})
     );
+    assert_eq!(
+        crossing(AgentAction::TryOwn {
+            agent: name("example-agent"),
+            program: Text::cut("/usr/local/bin/example"),
+        }),
+        json!({"kind": "agent_chosen", "action": {
+            "kind": "try_own", "agent": "example-agent", "program": {
+                "text": "/usr/local/bin/example", "truncated": false
+            }
+        }})
+    );
 }
 
 #[test]
@@ -3497,7 +3589,7 @@ fn the_install_commands_name_the_capability_a_client_has_to_have_claimed_and_no_
     }
 
     let installs = install_commands();
-    assert_eq!(installs.len(), 8);
+    assert_eq!(installs.len(), 9);
     for command in &installs {
         assert_eq!(command.needs(), Some(Capability::Install), "{command:?}");
     }
@@ -3659,7 +3751,7 @@ fn an_install_report_says_how_much_is_done_of_how_much_and_never_more() {
 fn an_install_report_is_held_to_the_frame_rules_every_other_report_is() {
     let frame = installs().remove(0).written();
 
-    for version in [0, 1, 2, 3, 4, 5, 6, 8, 65_536, u64::MAX] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 9, 65_536, u64::MAX] {
         let other = with(frame.clone(), "version", json!(version));
         assert_eq!(
             InstallProgress::decode(&framed(&other)).unwrap_err().code(),
