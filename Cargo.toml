@@ -1,9 +1,12 @@
 [workspace]
 members = ["crates/*"]
+# A plain `cargo build` puts the sandbox broker beside `crucible`, as a release
+# ships it, so a build from source can confine a session.
+default-members = [".", "crates/crucible-sandbox-broker"]
 resolver = "3"
 
 [workspace.package]
-version = "0.52.0"
+version = "0.53.0"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT"
@@ -164,7 +167,7 @@ terminal-trx = "=0.2.6"
 # `std` has no timed read on a file descriptor. Already in the graph under
 # `terminal-colorsaurus` and `tokio`; `os-ext` alone, for polling a descriptor
 # this process did not open through it.
-mio = { version = "=1.2.4", default-features = false, features = ["os-ext"] }
+mio = { version = "=1.2.5", default-features = false, features = ["os-ext"] }
 
 # Parses fenced code so it can be drawn in more than one colour, and reads the
 # `.tmTheme` files that say what those colours are — which is the format every
@@ -190,7 +193,7 @@ syntect = { version = "=5.3.0", default-features = false, features = [
 # picker nobody uses. This is the same collection `bat` draws on, packaged for
 # syntect, so the names in the list are the names a reader already has an
 # opinion about.
-two-face = { version = "=0.5.2", default-features = false, features = [
+two-face = { version = "=0.5.3", default-features = false, features = [
     # `syntect-fancy` and not `syntect-default-fancy`: the latter turns on
     # syntect's whole default set, which drags in HTML output, dump *creation*
     # and a YAML parser for compiling syntax definitions from source. None of
@@ -233,7 +236,7 @@ httparse = "=1.10.1"
 # URI authorities and header names at the proxy boundary need a complete HTTP
 # grammar, including bracketed IPv6 and absolute-form targets. Already in the
 # tree under `hyper` and `http-body`.
-http = "=1.5.0"
+http = "=1.6.0"
 
 # HTTP, asynchronously: a client whose request waits on the runtime rather than
 # on a thread of its own. `hyper` is the
@@ -295,7 +298,7 @@ uuid = { version = "=1.29.3", features = ["v7"] }
 # session records and release units are held to the content fingerprint it
 # takes. One audited implementation avoids partial handwritten digests, and the
 # crate has no runtime or platform dependencies.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 
 # The detached minisign signature the agent catalog is published with, checked
 # against the public keys compiled into the binary before a byte of the catalog
@@ -337,7 +340,7 @@ bzip2 = "=0.6.1"
 # parser. Only its reader is used, over stored and deflated members, which
 # `flate2` above inflates in pure Rust; nothing is extracted by the crate's own
 # extraction, so each member is checked before a byte of it is written.
-zip = { version = "=9.3.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 
 # Search, and the directory walk that feeds it. These are ripgrep's own crates.
 # The budget is "grep within 1.25x of the rg binary", and the way to hold it is
@@ -348,10 +351,10 @@ zip = { version = "=9.3.0", default-features = false, features = ["deflate-flate
 # exactly the large files where the budget is decided, and `grep-regex` is the
 # matcher it runs with — the half that turns a pattern into something applied to
 # a buffer rather than to a string.
-ignore = "=0.4.34"
-globset = "=0.4.21"
-grep-searcher = "=0.1.17"
-grep-regex = "=0.1.14"
+ignore = "=0.4.35"
+globset = "=0.4.22"
+grep-searcher = "=0.1.18"
+grep-regex = "=0.1.15"
 
 # JSON. Every wire protocol here speaks it, and context snapshots use its value
 # tree for the RFC 7386 merge-patch boundary. Hand-rolling either parser would
@@ -359,7 +362,7 @@ grep-regex = "=0.1.14"
 # silently wrong answer rather than a crash. Used without `derive`: the vendor
 # shapes differ per provider and are read once at the boundary, while context
 # snapshots are already values rather than mirror structs.
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 
 # The traits `serde_json`'s reader drives, without serde's derive. A frame from
 # a client is hostile input, and the only way to stop reading one at the entry,
@@ -477,7 +480,7 @@ windows-sys = { version = "=0.61.2", features = [
 # its times in UTC, and says so. The provider crate takes it for the other
 # side of that hour: reading the RFC 3339 instant a vendor writes it as, which
 # `std` has no parser for.
-jiff = { version = "=1.0.1", default-features = false, features = [
+jiff = { version = "=1.1.0", default-features = false, features = [
     "std",
     "tz-system",
     "tzdb-zoneinfo",
@@ -573,6 +576,91 @@ default-run = "crucible"
 [[bin]]
 name = "crucible"
 path = "src/main.rs"
+
+# Performance probes with no unit tests of their own stay behind `bench-probes`
+# (and `test = false`), so `cargo test --workspace` and `cargo build -p
+# crucible-code` do not compile and link twenty-six extra probe executables on
+# every test shard or local build. `scripts/sh/bench.sh`, `cargo clippy
+# --all-targets --all-features` and `cargo check --all-features` still build
+# and lint every one of them; the six probes that own unit tests or required
+# cases stay unconditional.
+[[bin]]
+name = "bench-cli-exit"
+path = "src/bin/bench-cli-exit.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-frame-colour"
+path = "src/bin/bench-first-frame-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-input"
+path = "src/bin/bench-first-input.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-first-input-colour"
+path = "src/bin/bench-first-input-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-grep"
+path = "src/bin/bench-grep.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-native-frame"
+path = "src/bin/bench-native-frame.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-native-frame-colour"
+path = "src/bin/bench-native-frame-colour.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-picture-wait"
+path = "src/bin/bench-picture-wait.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-read-back"
+path = "src/bin/bench-read-back.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-resume-preview"
+path = "src/bin/bench-resume-preview.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-session-rss"
+path = "src/bin/bench-session-rss.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-tex-slab"
+path = "src/bin/bench-tex-slab.rs"
+test = false
+required-features = ["bench-probes"]
+
+[[bin]]
+name = "bench-tools"
+path = "src/bin/bench-tools.rs"
+test = false
+required-features = ["bench-probes"]
 
 # Every crate the command line names. What a run is built from is composed in
 # `crucible-app`; what is named here are the contract values the terminal draws
@@ -723,6 +811,10 @@ insta.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [features]
+# Enables the testless performance probe binaries under `src/bin/`. Adds no
+# dependencies and changes nothing in `crucible` itself; `scripts/sh/bench.sh`
+# asks for it when building probes.
+bench-probes = []
 # The colour-on memory probe's build: every display formula is answered with one
 # kept picture, made without TeX or the sandbox, so the probe measures sixteen
 # math pictures kept on any runner. In no `default` and turned on by nothing
@@ -782,6 +874,15 @@ strip = "symbols"
 
 [profile.bench]
 inherits = "release"
+
+# Optimize third-party dependencies in development and test builds. Workspace
+# crates stay unoptimized for fast edit-compile cycles, while dependency
+# crates (archive codecs, regex engines, syntax highlighting, Unicode width,
+# diffing, JSON and TLS) compile once per lockfile and are cached across CI
+# runs. Optimizing them speeds up archive, layout and property tests several
+# times over without changing release builds.
+[profile.dev.package."*"]
+opt-level = 2
 
 # The sandbox backends digest the Bubblewrap executable they find, up to 64 MiB,
 # and the files a projection copies in, and a pinned agent release's archive is

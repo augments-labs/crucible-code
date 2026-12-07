@@ -110,7 +110,8 @@ Vendors release and retire models several times a year. The `model-drift`
 workflow puts the models.dev database against the shipped lists on the 1st and
 15th of each month and keeps one `model-drift` issue open while they differ,
 reporting a newer model, one gone or deprecated, rungs that differ, a family
-crucible does not offer and an offered model revised since it was reviewed;
+crucible does not offer, an offered model revised since it was reviewed and a
+`labs` model of Mistral nothing holds or declines;
 [refresh-the-models](.agents/skills/refresh-the-models/SKILL.md) says how to
 settle it.
 
@@ -176,15 +177,15 @@ or changing each other's state. `cargo test --workspace` and a narrow
 `cargo test -p` of a package that uses the sandbox turn this on for you, and
 `scripts/sh/rust-checks.sh` reruns a required case in the binary that
 `--workspace` build made.
-A narrow run of the sandbox crate itself has to ask for it, and needs the
-broker built first: its enforcing tests look for `crucible-sandbox-broker`
-in the test binary's directory and the one above it (`target/debug/`), and a
-narrow `cargo test -p` builds no other package's binaries, so in a fresh
-checkout they fail with "no trusted crucible-sandbox-broker executable was
-found":
+A narrow run of the sandbox crate itself has to ask for it, and needs a plain
+`cargo build` first, which puts the broker in `target/debug/`: its enforcing
+tests look for `crucible-sandbox-broker` in the test binary's directory and the
+one above it, and a narrow `cargo test -p` builds no other package's binaries,
+so in a fresh checkout they fail with "no trusted crucible-sandbox-broker
+executable was found":
 
 ```bash
-cargo build -p crucible-sandbox-broker
+cargo build
 cargo test -p crucible-sandbox-local --features per-checkout-state
 ```
 
@@ -235,7 +236,7 @@ Then run them on their own, and read the line each test prints, `ran the
 TeX-present half` or `ran the TeX-absent half`, to see which one ran:
 
 ```bash
-cargo build -p crucible-sandbox-broker
+cargo build
 cargo test -p crucible-app --test math_sandboxed -- --show-output
 ```
 

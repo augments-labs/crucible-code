@@ -67,8 +67,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Anthropic::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-10-16",
+        reviewed: "2026-12-07",
         models: &[
+            Model::shown("claude-fable-5-2", "Claude Fable 5.2", EVERY),
             Model::shown("claude-fable-5-1", "Claude Fable 5.1", EVERY),
             Model::new("claude-fable-5", EVERY),
             Model::new("claude-opus-5-5", EVERY),
@@ -96,27 +97,31 @@ const PROVIDERS: [Served; 12] = [
         reviewed: "2026-11-05",
         models: &[
             // DeepSeek's pricing page names the version behind each id, and
-            // `deepseek-flash` follows each Flash upgrade.
-            Model::shown("deepseek-flash", "DeepSeek-V4.1-Flash-1017", LOW_HIGH_MAX),
-            Model::shown("deepseek-v4-pro", "DeepSeek-V4-Pro-0813", LOW_HIGH_MAX),
+            // `deepseek-flash` follows each Flash upgrade, so each row is
+            // listed by the version it answers with now.
+            Model::versioned("deepseek-flash", "deepseek-v4.1-flash-1017", LOW_HIGH_MAX),
+            Model::versioned("deepseek-v4-pro", "deepseek-v4-pro-0813", LOW_HIGH_MAX),
         ],
     },
     Served {
         name: "google",
-        default: "gemini-3.8-flash",
+        default: "gemini-4-hydrogen",
         shown: "Google",
         key: "GEMINI_API_KEY",
         build: startup::google,
         reach: startup::google_web,
         fast: Google::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         window: 200_000,
         most: None,
         models: &[
-            Model::shown("gemini-4-argon", "Gemini 4 Argon", GEMINI),
+            // The thinking page gives Neon and Hydrogen `xhigh` above `high`,
+            // and Carbon stops at `high`; none of them takes `max`.
+            Model::shown("gemini-4-carbon", "Gemini 4 Carbon", GEMINI),
+            Model::shown("gemini-4-neon", "Gemini 4 Neon", UP_TO_XHIGH),
+            Model::shown("gemini-4-hydrogen", "Gemini 4 Hydrogen", UP_TO_XHIGH),
             Model::shown("gemini-3.8-flash", "Gemini 3.8 Flash", GEMINI),
-            Model::shown("gemini-3.7-flash", "Gemini 3.7 Flash", GEMINI),
             Model::shown("gemini-3.6-flash", "Gemini 3.6 Flash", GEMINI),
             Model::shown("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview", GEMINI),
         ],
@@ -132,12 +137,13 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Meta::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         // The contributor variant stays without `max`: the reasoning page
         // says it is not available there.
         models: &[
             Model::new("muse-wonder-1.0", EVERY),
             Model::new("muse-spark-1.3", EVERY),
+            Model::new("muse-ember-1.0", EVERY),
             Model::new("muse-spark-1.3-contributor", UP_TO_XHIGH),
             Model::new("muse-spark-1.2", UP_TO_XHIGH),
             Model::new("muse-spark-1.2-contributor", UP_TO_XHIGH),
@@ -171,8 +177,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: MiniMax::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         models: &[
+            Model::new("MiniMax-M4", EVERY),
             Model::new("MiniMax-M3.1-Flash", EVERY),
             Model::new("MiniMax-M3", NONE),
         ],
@@ -242,10 +249,20 @@ const PROVIDERS: [Served; 12] = [
         most: Some(872_000),
         fast: OpenAi::fast_at_vendor,
         fast_signed_in: Some(OpenAi::fast_signed_in),
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         // The `-pro` variants are left off: they answer in one piece rather
-        // than streaming, and every turn here is drawn as it arrives.
+        // than streaming, and every turn here is drawn as it arrives. So are
+        // the `-healthcare` variants, which OpenAI serves for clinical work.
+        //
+        // The default stays `gpt-6.1-sol` though GPT-6.2 Sol is the newer
+        // middle tier: GPT-6.2 moves top-level `instructions` after the input
+        // and bills them uncached on every request, and crucible sends its
+        // system prompt there. The vendor's pages (read 2026-12-07) state no
+        // rung for GPT-6.2 but that it refuses `none`; the rungs are GPT-6.1
+        // Sol's, as the model database lists them.
         models: &[
+            Model::shown("gpt-6.2-astra", "GPT-6.2 Astra", EVERY),
+            Model::shown("gpt-6.2-sol", "GPT-6.2 Sol", EVERY),
             Model::shown("gpt-6-astra", "GPT-6 Astra", EVERY),
             Model::new("gpt-6.1-sol", EVERY),
             Model::new("gpt-6.1-terra", EVERY),
@@ -269,8 +286,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Qwen::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-10-16",
+        reviewed: "2026-12-07",
         models: &[
+            Model::new("qwen4-max", QWEN_4),
             Model::new("qwen3.8-max", QWEN),
             Model::new("qwen3.8-flash", QWEN),
             Model::new("qwen3.7-plus", NONE),
@@ -296,7 +314,7 @@ const PROVIDERS: [Served; 12] = [
     },
     Served {
         name: "zai",
-        default: "glm-5.3",
+        default: "glm-5.4",
         shown: "Z.ai",
         key: "ZAI_API_KEY",
         build: startup::zai,
@@ -305,8 +323,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Zai::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-10-16",
+        reviewed: "2026-12-07",
         models: &[
+            Model::new("glm-5.4", LOW_HIGH_MAX),
             Model::new("glm-5.3", LOW_HIGH_MAX),
             Model::new("glm-5.3-flash", LOW_HIGH_MAX),
             // It takes every rung and serves two: the lower ones are answered
@@ -378,6 +397,8 @@ impl Row {
             // The models a ChatGPT plan serves: every one the key does, but
             // the generation the plan has retired.
             (Kind::Account, "openai") => Some(&[
+                "gpt-6.2-astra",
+                "gpt-6.2-sol",
                 "gpt-6-astra",
                 "gpt-6.1-sol",
                 "gpt-6.1-terra",
@@ -947,6 +968,10 @@ const UP_TO_XHIGH: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High, Effo
 /// The three rungs Qwen's 3.8 models serve.
 const QWEN: &[Effort] = &[Effort::Low, Effort::Medium, Effort::Xhigh];
 
+/// The three rungs `qwen4-max` serves: `medium` is answered as `high` and
+/// `max` as `xhigh` rather than refused, and so are not offered.
+const QWEN_4: &[Effort] = &[Effort::Low, Effort::High, Effort::Xhigh];
+
 /// What a model that takes none at all is written with.
 ///
 /// Not the same as a model this build has never heard of. That one is offered
@@ -961,9 +986,17 @@ pub struct Model {
     /// What `--model` and `/model` name it, spelled the way the vendor spells
     /// it, because it is the vendor that has to recognise it.
     pub name: &'static str,
-    /// What a picker row calls it, where the product name differs from the wire
-    /// identifier a configuration or command must carry.
+    /// What it is called beside the name it is typed by, where the product
+    /// name differs from the wire identifier a configuration or command must
+    /// carry: in the list `/model` prints where no shelf fits, the question
+    /// asked before a switch, and the usage a client is told about.
     pub shown: &'static str,
+    /// What a row of the `/model` shelf lists it by. Its wire name, so a row
+    /// reads as what is typed to ask for it, except for a model built with
+    /// `Model::versioned`: one whose vendor's pricing page names a dated
+    /// release its wire name does not carry. Its row names that release, which
+    /// is `shown`.
+    pub listed: &'static str,
     /// The rungs of [`Effort`] this model serves, weakest first, as its
     /// vendor's documentation had them when this was built.
     ///
@@ -982,13 +1015,34 @@ impl Model {
         Self {
             name,
             shown: name,
+            listed: name,
             rungs,
         }
     }
 
     /// One entry whose product name and wire identifier differ.
     const fn shown(name: &'static str, shown: &'static str, rungs: &'static [Effort]) -> Self {
-        Self { name, shown, rungs }
+        Self {
+            name,
+            shown,
+            listed: name,
+            rungs,
+        }
+    }
+
+    /// One entry whose vendor's pricing page names a dated release its wire
+    /// identifier does not carry, shown and listed by that release.
+    const fn versioned(
+        name: &'static str,
+        version: &'static str,
+        rungs: &'static [Effort],
+    ) -> Self {
+        Self {
+            name,
+            shown: version,
+            listed: version,
+            rungs,
+        }
     }
 }
 

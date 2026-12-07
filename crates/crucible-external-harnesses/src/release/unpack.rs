@@ -1641,19 +1641,20 @@ pub(super) fn made(staging: &Path, name: &str) -> Result<PathBuf, UnpackError> {
     let mut path = staging.to_path_buf();
     for part in name.split('/').filter(|part| !part.is_empty()) {
         path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => {
-                return Err(UnpackError::Write {
-                    path,
-                    source: io::ErrorKind::AlreadyExists.into(),
-                });
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                owner_only(&path).map_err(|source| UnpackError::Write {
-                    path: path.clone(),
-                    source,
-                })?;
+        match owner_only(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let metadata =
+                    fs::symlink_metadata(&path).map_err(|source| UnpackError::Write {
+                        path: path.clone(),
+                        source,
+                    })?;
+                if !metadata.is_dir() {
+                    return Err(UnpackError::Write {
+                        path,
+                        source: io::ErrorKind::AlreadyExists.into(),
+                    });
+                }
             }
             Err(source) => return Err(UnpackError::Write { path, source }),
         }

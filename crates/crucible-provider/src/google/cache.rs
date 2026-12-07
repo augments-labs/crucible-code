@@ -17,11 +17,8 @@ use crucible_types::{
 
 const REVIEWED: PricingDate = PricingDate::new(2026, 9, 6);
 const CHANGE: PricingDate = PricingDate::new(2027, 1, 1);
-/// The day `gemini-4-argon`'s model, caching and pricing pages were read. Its
-/// standard price rises on `ARGON_CHANGE`, so the price record has two steps.
-const ARGON: &str = "gemini-4-argon";
-const ARGON_REVIEWED: PricingDate = PricingDate::new(2026, 11, 5);
-const ARGON_CHANGE: PricingDate = PricingDate::new(2026, 12, 1);
+/// The day the Gemini 4 models' model, caching and pricing pages were read.
+const GEMINI_4_REVIEWED: PricingDate = PricingDate::new(2026, 12, 7);
 const CONTENT: &[PromptCacheContent] = &[
     PromptCacheContent::Text,
     PromptCacheContent::Tools,
@@ -33,11 +30,24 @@ const CONTENT: &[PromptCacheContent] = &[
 
 fn reviewed(model: &str) -> Option<&'static str> {
     match model {
+        "gemini-4-carbon" => Some("gemini-4-carbon"),
+        "gemini-4-neon" => Some("gemini-4-neon"),
+        "gemini-4-hydrogen" => Some("gemini-4-hydrogen"),
         "gemini-3.8-flash" => Some("gemini-3.8-flash"),
-        "gemini-3.7-flash" => Some("gemini-3.7-flash"),
         "gemini-3.6-flash" => Some("gemini-3.6-flash"),
         "gemini-3.1-pro-preview" => Some("gemini-3.1-pro-preview"),
-        ARGON => Some(ARGON),
+        _ => None,
+    }
+}
+
+/// A Gemini 4 model's Standard price per million tokens: input, implicit
+/// cache read and output, from the pricing page read 2026-12-07, which gives
+/// no band by prompt length and no dated change for any of them.
+fn gemini_4(model: &str) -> Option<(u64, u64, u64)> {
+    match model {
+        "gemini-4-carbon" => Some((4_000_000_000, 200_000_000, 20_000_000_000)),
+        "gemini-4-neon" => Some((3_000_000_000, 150_000_000, 15_000_000_000)),
+        "gemini-4-hydrogen" => Some((1_500_000_000, 75_000_000, 7_500_000_000)),
         _ => None,
     }
 }
@@ -48,10 +58,10 @@ pub(super) fn capabilities(model: &str) -> PromptCacheCapabilities {
     };
     let automatic = PromptCacheMechanismCapability::automatic_prefix(4096, false, false, CONTENT)
         .with_retentions(&[PromptCacheRetentionClass::ProviderDefault]);
-    // Argon's caching page says explicit caching is not supported for it and
-    // gives a 4,096-token minimum for implicit caching; read 2026-11-05.
-    let (day, version) = if model == ARGON {
-        ("2026-11-05", "google-interactions-cache-2026-11-05")
+    // The caching page says "all Gemini 4 models support implicit caching
+    // only" and gives each a 4,096-token minimum; read 2026-12-07.
+    let (day, version) = if gemini_4(model).is_some() {
+        ("2026-12-07", "google-interactions-cache-2026-12-07")
     } else {
         ("2026-09-06", "google-interactions-cache-2026-09-06")
     };
@@ -95,22 +105,21 @@ pub(super) fn pricing(
 ) -> Option<PromptCachePricing> {
     let model = reviewed(model)?;
     let tokens = tokens?;
-    let argon = model == ARGON;
+    let current = gemini_4(model);
     if revision != Some(model)
-        || at < if argon { ARGON_REVIEWED } else { REVIEWED }
+        || at
+            < if current.is_some() {
+                GEMINI_4_REVIEWED
+            } else {
+                REVIEWED
+            }
         || retention != PromptCacheRetentionClass::ProviderDefault
     {
         return None;
     }
     let pro = model == "gemini-3.1-pro-preview";
-    // Argon, per million tokens: $2.00 in, $0.10 read, $10.00 out through
-    // 2026-11-30, then $4.00, $0.20 and $20.00 from 2026-12-01.
-    let (input, read, output) = if argon {
-        if at < ARGON_CHANGE {
-            (2_000_000_000, 100_000_000, 10_000_000_000)
-        } else {
-            (4_000_000_000, 200_000_000, 20_000_000_000)
-        }
+    let (input, read, output) = if let Some(rates) = current {
+        rates
     } else if pro {
         if tokens > 200_000 {
             (4_000_000_000, 400_000_000, 18_000_000_000)
@@ -127,19 +136,15 @@ pub(super) fn pricing(
         VENDOR_URL,
         model,
         Some(model),
-        if argon {
-            if at >= ARGON_CHANGE {
-                ARGON_CHANGE
-            } else {
-                ARGON_REVIEWED
-            }
+        if current.is_some() {
+            GEMINI_4_REVIEWED
         } else if !pro && at >= CHANGE {
             CHANGE
         } else {
             REVIEWED
         },
-        if argon {
-            "google-standard-2026-11-05"
+        if current.is_some() {
+            "google-standard-2026-12-07"
         } else {
             "google-standard-2026-09-06"
         },
@@ -151,6 +156,7 @@ pub(super) fn pricing(
             cache_read: UsageRate::priced(PriceRate::per_million(read)),
             output: UsageRate::priced(PriceRate::per_million(output)),
             cache_write_or_creation: UsageRate::NotApplicable,
+            cache_write_extended: UsageRate::Unknown,
             reasoning: UsageRate::NotApplicable,
             storage: UsageRate::NotApplicable,
             other: UsageRate::Unknown,
@@ -162,11 +168,7 @@ pub(super) fn pricing(
         } else {
             price.with_input_band(0, Some(200_000))
         };
-    } else if argon {
-        if at < ARGON_CHANGE {
-            price = price.through(PricingDate::new(2026, 11, 30));
-        }
-    } else if at < CHANGE {
+    } else if current.is_none() && at < CHANGE {
         price = price.through(PricingDate::new(2026, 12, 31));
     }
     Some(price)

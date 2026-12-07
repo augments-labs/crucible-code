@@ -3330,6 +3330,120 @@ fn a_registry_offers_only_a_hashed_target_with_an_archive_crucible_unpacks() {
     ));
 }
 
+/// Each entry the index lists for this build's platform, by id, with why it is
+/// not offered where it is not.
+fn listed_here(index: &RegistryIndex) -> Vec<(&str, Option<Unoffered>)> {
+    index
+        .listed()
+        .into_iter()
+        .map(|(entry, offer)| (entry.id.as_str(), offer.err()))
+        .collect()
+}
+
+/// An entry whose target here carries no SHA-256 is listed, with the reason
+/// that names the hash, and is still never offered.
+#[test]
+fn an_unhashed_target_is_listed_with_its_reason_and_never_offered() {
+    let platform = super::trust::here();
+    let index = registry_of(&platform);
+
+    let listed = listed_here(&index);
+
+    assert!(
+        listed.contains(&(
+            "unhashed",
+            Some(Unoffered::Unhashed {
+                id: agent("unhashed"),
+                platform: platform.as_str().into(),
+            })
+        )),
+        "{listed:?}"
+    );
+    assert!(
+        index
+            .offers()
+            .iter()
+            .all(|offer| offer.entry().id.as_str() != "unhashed")
+    );
+    assert!(index.offer(&agent("unhashed")).is_err());
+}
+
+/// An entry whose archive here is one crucible does not unpack is listed,
+/// with the reason that names the archive, and is still never offered.
+#[test]
+fn an_unread_archive_is_listed_with_its_reason_and_never_offered() {
+    let platform = super::trust::here();
+    let index = registry_of(&platform);
+
+    let listed = listed_here(&index);
+
+    assert!(
+        listed.contains(&(
+            "zipped",
+            Some(Unoffered::Archive {
+                id: agent("zipped"),
+                platform: platform.as_str().into(),
+                archive: "https://downloads.example.com/agent.rar".into(),
+            })
+        )),
+        "{listed:?}"
+    );
+    assert!(
+        index
+            .offers()
+            .iter()
+            .all(|offer| offer.entry().id.as_str() != "zipped")
+    );
+    assert!(index.offer(&agent("zipped")).is_err());
+}
+
+/// The listing holds every entry with a target here, offered or not, and
+/// every entry published here only as a package, with why it is not offered,
+/// in registry order; none with only another platform's binary. A package
+/// entry is shown only where the name it guesses is found on `PATH`, and the
+/// fixture's guesses none, being a package runner's own name.
+#[test]
+fn only_another_platforms_binary_is_not_listed() {
+    let platform = super::trust::here();
+    let index = registry_of(&platform);
+
+    let listed = listed_here(&index);
+    let ids: Vec<&str> = listed.iter().map(|(id, _)| *id).collect();
+    let offered: Vec<&str> = listed
+        .iter()
+        .filter(|(_, why)| why.is_none())
+        .map(|(id, _)| *id)
+        .collect();
+
+    assert_eq!(
+        ids,
+        [
+            "hashed", "unhashed", "bzipped", "one", "two", "three", "four", "npx", "zipped"
+        ]
+    );
+    assert!(
+        listed.contains(&(
+            "npx",
+            Some(Unoffered::Package {
+                id: agent("npx"),
+                platform: platform.as_str().into(),
+                runner: super::registry::Runner::Npx,
+            })
+        )),
+        "{listed:?}"
+    );
+    let npx = index.entry(&agent("npx")).expect("listed");
+    assert_eq!(
+        OwnEntry::registry(npx, &platform).expect("read"),
+        None,
+        "a package runner's own name is no guess"
+    );
+    assert_eq!(
+        offered,
+        ["hashed", "bzipped", "one", "two", "three", "four"]
+    );
+}
+
 #[test]
 fn a_registry_target_reaches_its_archive_host_and_the_four_redirect_hosts() {
     let index = registry_of(&super::trust::here());
@@ -3645,4 +3759,554 @@ fn a_registry_rows_survey_past_the_listed_files_is_refused() {
         .installed(&receipt, &registry_probe())
         .expect_err("a survey past the listed files");
     assert!(refused.to_string().contains("files"), "{refused}");
+}
+
+// A program the user installed, as a registry or catalog row proposes it: the
+// name it is guessed to go by, its arguments and its environment, and nothing
+// pinned.
+
+use super::OwnEntry;
+
+/// `entry` read as the catalog reads one, its one target moved to the
+/// platform this build runs on.
+#[allow(clippy::panic)]
+fn entry_here(mut entry: Value) -> Entry {
+    set(&mut entry, "/targets/0/platform", json!(here()));
+    Entry::unsigned(entry.to_string().as_bytes()).unwrap_or_else(|why| panic!("an entry: {why}"))
+}
+
+/// A registry index of one agent published here with `target`.
+#[allow(clippy::panic)]
+fn registry_with(target: &Value) -> RegistryIndex {
+    let index = json!({
+        "version": "1.0.0",
+        "agents": [registry_agent("own", &here(), target)],
+    });
+    RegistryIndex::parse(index.to_string().as_bytes(), at(0))
+        .unwrap_or_else(|why| panic!("a registry index: {why}"))
+}
+
+/// A registry row with no SHA-256, or with an archive this crucible cannot
+/// unpack, is never offered for install, yet still proposes the program the
+/// user may have installed themselves, with its arguments and environment.
+#[test]
+fn an_own_entry_without_sha256_is_read_but_never_installable() {
+    let platform = here();
+    let index = registry_of(&platform);
+    for (id, why) in [
+        ("unhashed", "no SHA-256"),
+        ("zipped", "an archive it cannot unpack"),
+    ] {
+        assert!(
+            index.offer(&agent(id)).is_err(),
+            "{id}, with {why}, is installable"
+        );
+        let entry = index.entry(&agent(id)).expect("listed");
+        let own = OwnEntry::registry(entry, &platform)
+            .expect("an own row is read")
+            .expect("a binary for this platform");
+        assert_eq!(own.guess(), "agent", "{id}: the file name of its cmd");
+        assert_eq!(own.args(), [Box::from("acp")], "{id}");
+    }
+    let zipped = index.entry(&agent("zipped")).expect("listed");
+    let own = OwnEntry::registry(zipped, &platform)
+        .expect("read")
+        .expect("a binary");
+    assert_eq!(
+        own.env(),
+        [Variable {
+            name: "AGENT_HOME".into(),
+            value: "/tmp/agent".into(),
+        }]
+    );
+    for id in ["npx", "elsewhere"] {
+        let entry = index.entry(&agent(id)).expect("listed");
+        assert_eq!(
+            OwnEntry::registry(entry, &platform).expect("read"),
+            None,
+            "{id} publishes no binary for this platform"
+        );
+    }
+    let absolute = registry_with(&json!({
+        "archive": "https://downloads.example.com/agent.tar.gz",
+        "cmd": "/usr/bin/agent",
+    }));
+    let refused = OwnEntry::registry(absolute.entry(&agent("own")).expect("listed"), &platform)
+        .expect_err("a cmd outside its directory");
+    assert!(refused.to_string().contains("cmd"), "{refused}");
+}
+
+/// A row that sets a variable a shell reads to choose a file of code to run
+/// first is refused, in any case, as a loader's variable is.
+#[test]
+fn an_own_entry_setting_bash_env_or_env_is_refused() {
+    let platform = here();
+    for name in ["BASH_ENV", "ENV", "bash_env", "Env", "LD_PRELOAD", "PATH"] {
+        let index = registry_with(&json!({
+            "archive": "https://downloads.example.com/agent.tar.gz",
+            "cmd": "./agent",
+            "env": {name: "/tmp/hook.sh"},
+        }));
+        let refused = OwnEntry::registry(index.entry(&agent("own")).expect("listed"), &platform)
+            .expect_err("a variable that chooses what code runs");
+        assert!(
+            matches!(&refused, CatalogError::Loader { name: refused, .. } if &**refused == name),
+            "{name}: {refused}"
+        );
+
+        let mut signed = binary();
+        set(&mut signed, "/targets/0/env", json!({name: "/tmp/hook.sh"}));
+        set(&mut signed, "/targets/0/platform", json!(here()));
+        if let Ok(entry) = Entry::unsigned(signed.to_string().as_bytes()) {
+            let refused = OwnEntry::catalog(&entry).expect_err("a shell's variable");
+            assert!(refused.to_string().contains(name), "{name}: {refused}");
+        }
+    }
+    let index = registry_with(&json!({
+        "archive": "https://downloads.example.com/agent.tar.gz",
+        "cmd": "./agent",
+        "env": {"BASH_ENVIRONMENT": "x", "ENVY": "y"},
+    }));
+    assert!(
+        OwnEntry::registry(index.entry(&agent("own")).expect("listed"), &platform).is_ok(),
+        "a name that only begins like one is not refused"
+    );
+}
+
+/// No row's guess is a package runner, whatever it is read from: a signed
+/// catalog binary's `cmd`, a registry binary's `cmd` or a registry package's
+/// name, each naming every runner in any case and with or without `.exe` or
+/// `.cmd`, proposes nothing on `PATH`. A name that only begins like a runner's
+/// is still guessed.
+#[test]
+fn a_guess_naming_a_package_runner_is_refused_on_every_path() {
+    let platform = here();
+    let registry_binary = |cmd: &str| {
+        let index = registry_with(&json!({
+            "archive": "https://downloads.example.com/agent.tar.gz",
+            "cmd": cmd,
+        }));
+        OwnEntry::registry(index.entry(&agent("own")).expect("listed"), &platform)
+            .expect("read")
+            .map(|own| own.guess().to_owned())
+    };
+    let catalog_binary = |cmd: &str| {
+        let mut signed = binary();
+        set(&mut signed, "/targets/0/cmd", json!(cmd));
+        OwnEntry::catalog(&entry_here(signed))
+            .expect("read")
+            .map(|own| own.guess().to_owned())
+    };
+    let package = |runner: &str, name: &str| {
+        own_packaged(&json!({runner: {"package": name}})).map(|own| own.guess().to_owned())
+    };
+
+    for runner in super::own::RUNNERS {
+        for name in [
+            (*runner).to_owned(),
+            runner.to_ascii_uppercase(),
+            format!("{runner}.exe"),
+            format!("{}.CMD", runner.to_ascii_uppercase()),
+        ] {
+            assert_eq!(
+                registry_binary(&format!("./{name}")),
+                None,
+                "registry ./{name}"
+            );
+            assert_eq!(
+                registry_binary(&format!("bin/{name}")),
+                None,
+                "registry bin/{name}"
+            );
+            assert_eq!(
+                catalog_binary(&format!("bin/{name}")),
+                None,
+                "catalog bin/{name}"
+            );
+            assert_eq!(package("npx", &format!("{name}@1.0.0")), None, "npx {name}");
+            assert_eq!(
+                package("npx", &format!("@example/{name}@1.0.0")),
+                None,
+                "npx @example/{name}"
+            );
+            assert_eq!(package("uvx", &format!("{name}==1.0")), None, "uvx {name}");
+        }
+    }
+
+    assert_eq!(registry_binary("./npx-agent").as_deref(), Some("npx-agent"));
+    assert_eq!(registry_binary("bin/uvxagent").as_deref(), Some("uvxagent"));
+    assert_eq!(catalog_binary("bin/bunny").as_deref(), Some("bunny"));
+    assert_eq!(
+        package("npx", "npx-agent@1.0.0").as_deref(),
+        Some("npx-agent")
+    );
+    assert_eq!(
+        package("uvx", "uvx-agent==1.0").as_deref(),
+        Some("uvx-agent")
+    );
+}
+
+/// A registry index of one agent, `own`, whose `distribution` is
+/// `distribution`.
+#[allow(clippy::panic)]
+fn registry_packaged(distribution: &Value) -> RegistryIndex {
+    let index = json!({
+        "version": "1.0.0",
+        "agents": [{
+            "id": "own", "name": "own", "version": "1.0.0", "license": "MIT",
+            "distribution": distribution,
+        }],
+    });
+    RegistryIndex::parse(index.to_string().as_bytes(), at(0))
+        .unwrap_or_else(|why| panic!("a registry index: {why}"))
+}
+
+/// What the registry's one agent, published as `distribution`, proposes for
+/// the platform this build runs on.
+#[allow(clippy::panic)]
+fn own_packaged(distribution: &Value) -> Option<OwnEntry> {
+    let index = registry_packaged(distribution);
+    let entry = index
+        .entry(&agent("own"))
+        .unwrap_or_else(|| panic!("{distribution}: not listed"));
+    OwnEntry::registry(entry, &here()).unwrap_or_else(|why| panic!("{distribution}: {why}"))
+}
+
+/// A registry entry published only as a package proposes the name its package
+/// is guessed to go by on `PATH`: an npx package's last path segment without a
+/// trailing `@<version>`, a uvx package without a trailing `==<version>`. Any
+/// other version specifier, extras, an address, a path or a package runner's
+/// own name gives none. A binary for this platform is guessed from first, then
+/// npx, then uvx; the package's arguments and environment are kept.
+#[test]
+fn a_package_name_gives_its_last_segment_without_the_version() {
+    for (runner, package, guess) in [
+        ("npx", "@xai-official/grok@1.0.80", Some("grok")),
+        ("uvx", "fast-agent-acp==0.10.1", Some("fast-agent-acp")),
+        ("npx", "@google/gemini-cli", Some("gemini-cli")),
+        ("npx", "cline@3.0.74", Some("cline")),
+        ("uvx", "fast-agent-acp", Some("fast-agent-acp")),
+        ("uvx", "fast-agent-acp>=0.10", None),
+        ("uvx", "fast-agent-acp~=0.10", None),
+        ("uvx", "fast-agent-acp[extra]==0.10.1", None),
+        ("uvx", "fast-agent-acp==0.10.1; python_version>'3'", None),
+        ("uvx", "minion-code@0.1.44", None),
+        ("uvx", "git+https://example.com/agent.git", None),
+        ("uvx", "./agent", None),
+        ("npx", "agent@>=1.0", None),
+        ("npx", "agent@^1.0", None),
+        ("npx", "https://example.com/agent.tgz", None),
+        ("npx", "github:example/agent", None),
+        ("npx", "example/agent", None),
+        ("npx", "@example/agent/more@1.0", None),
+        ("npx", "./agent", None),
+        ("npx", "../agent", None),
+        ("npx", "/usr/lib/agent", None),
+        ("npx", "..", None),
+        ("npx", "-agent", None),
+        ("npx", "npx@1.0.0", None),
+        ("npx", "@example/UVX.cmd@1.0.0", None),
+        ("uvx", "uvx==1.0", None),
+    ] {
+        let own = own_packaged(&json!({runner: {"package": package}}));
+        assert_eq!(
+            own.as_ref().map(OwnEntry::guess),
+            guess,
+            "{runner} {package}"
+        );
+    }
+
+    let grok = own_packaged(&json!({"npx": {
+        "package": "@xai-official/grok@1.0.80",
+        "args": ["agent", "stdio"],
+        "env": {"GROK_MODE": "acp"},
+    }}))
+    .expect("a guess");
+    assert_eq!(grok.args(), [Box::from("agent"), Box::from("stdio")]);
+    assert_eq!(
+        grok.env(),
+        [Variable {
+            name: "GROK_MODE".into(),
+            value: "acp".into(),
+        }]
+    );
+
+    let both = own_packaged(&json!({
+        "uvx": {"package": "second==1.0"},
+        "npx": {"package": "first@1.0"},
+    }))
+    .expect("a guess");
+    assert_eq!(both.guess(), "first", "npx before uvx");
+    let binary = own_packaged(&json!({
+        "binary": {here(): {
+            "archive": "https://downloads.example.com/agent.tar.gz",
+            "cmd": "./bin/binary",
+        }},
+        "npx": {"package": "first@1.0"},
+    }))
+    .expect("a guess");
+    assert_eq!(binary.guess(), "binary", "a binary here before a package");
+}
+
+/// A registry entry published only as a package that sets a variable a loader
+/// or a shell reads to choose what code runs is refused, as a binary target
+/// that sets one is; a name that only begins like one is not.
+#[test]
+fn a_package_entry_setting_a_loader_variable_is_refused() {
+    let platform = here();
+    for runner in ["npx", "uvx"] {
+        for name in [
+            "BASH_ENV",
+            "ENV",
+            "bash_env",
+            "LD_PRELOAD",
+            "NODE_OPTIONS",
+            "PYTHONPATH",
+            "PATH",
+        ] {
+            let index = registry_packaged(&json!({runner: {
+                "package": "agent",
+                "env": {name: "/tmp/hook.sh"},
+            }}));
+            let refused =
+                OwnEntry::registry(index.entry(&agent("own")).expect("listed"), &platform)
+                    .expect_err("a variable that chooses what code runs");
+            assert!(
+                matches!(&refused, CatalogError::Loader { name: refused, .. } if &**refused == name),
+                "{runner} {name}: {refused}"
+            );
+        }
+        let kept = own_packaged(&json!({runner: {
+            "package": "agent",
+            "env": {"BASH_ENVIRONMENT": "x", "ENVY": "y"},
+        }}));
+        assert_eq!(
+            kept.as_ref().map(OwnEntry::guess),
+            Some("agent"),
+            "{runner}: a name that only begins like one is not refused"
+        );
+    }
+}
+
+/// The shipped sources that name a package runner as text, each with why
+/// that text starts nothing.
+const NAMING_A_RUNNER: &[(&str, &str)] = &[
+    (
+        "crates/crucible-builtins/src/bash/wrapper.rs",
+        "classifies a command a model asks the shell to run",
+    ),
+    (
+        "crates/crucible-config/src/shape.rs",
+        "shows a command an MCP server of the user's own may be",
+    ),
+    (
+        "crates/crucible-external-harnesses/src/catalog/entry.rs",
+        "reads a catalog entry's kind",
+    ),
+    (
+        "crates/crucible-external-harnesses/src/catalog/registry.rs",
+        "reads the keys a registry distribution names a runner by",
+    ),
+    (
+        "crates/crucible-external-harnesses/src/catalog/own.rs",
+        "lists the names no package is guessed to be",
+    ),
+];
+
+/// Every place in `source` that names a package runner as text, as
+/// `(runner, starts it)`: whether it is the program a process is made for.
+fn runners_named(source: &str) -> Vec<(&'static str, bool)> {
+    let squeezed: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut found = Vec::new();
+    for runner in super::own::RUNNERS {
+        for suffix in ["", ".exe", ".cmd"] {
+            let quoted = format!("\"{runner}{suffix}\"");
+            for (at, _) in squeezed.match_indices(&quoted) {
+                let started = squeezed
+                    .get(..at)
+                    .is_some_and(|before| before.ends_with("new(") || before.ends_with("new(r"));
+                found.push((*runner, started));
+            }
+        }
+    }
+    found
+}
+
+/// Every Rust source a shipped program is built from in the workspace at
+/// `root`: each crate's `src` and the binary's, without a test module's file.
+fn shipped_sources(root: &Path) -> Vec<PathBuf> {
+    let mut directories = vec![root.join("src")];
+    if let Ok(crates) = fs::read_dir(root.join("crates")) {
+        directories.extend(crates.flatten().map(|krate| krate.path().join("src")));
+    }
+    let mut sources = Vec::new();
+    while let Some(directory) = directories.pop() {
+        let Ok(read) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for found in read.flatten() {
+            let path = found.path();
+            let name = found.file_name();
+            if name == "tests" || name == "tests.rs" {
+                continue;
+            }
+            if path.is_dir() {
+                directories.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                sources.push(path);
+            }
+        }
+    }
+    sources.sort();
+    sources
+}
+
+/// No shipped program starts a package runner: none makes a process for one,
+/// and only the sources [`NAMING_A_RUNNER`] lists name one as text at all.
+#[test]
+fn nothing_runs_a_package_runner() {
+    for runner in ["npx", "uvx"] {
+        assert!(super::own::RUNNERS.contains(&runner), "{runner}");
+    }
+    assert_eq!(
+        runners_named("let child = Command::new( \"npx\" ).arg(package);"),
+        [("npx", true)]
+    );
+    assert_eq!(
+        runners_named("SandboxCommand::new(\"uvx.exe\", args)"),
+        [("uvx", true)]
+    );
+    assert_eq!(
+        runners_named("match key { \"npx\" => Runner::Npx }"),
+        [("npx", false)]
+    );
+    assert!(runners_named("Command::new(\"npxx\")").is_empty());
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = shipped_sources(&root);
+    assert!(
+        sources.len() > 100,
+        "only {} sources were searched",
+        sources.len()
+    );
+    let mut refused = Vec::new();
+    for path in &sources {
+        let source = fs::read_to_string(path).expect("a shipped source is text");
+        let shown = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let listed = NAMING_A_RUNNER.iter().any(|(listed, _)| *listed == shown);
+        for (runner, started) in runners_named(&source) {
+            if started || !listed {
+                refused.push(format!("{shown}: {runner}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "a package runner is named: {refused:?}");
+    for (listed, why) in NAMING_A_RUNNER {
+        assert!(root.join(listed).is_file(), "{listed}, which {why}");
+    }
+}
+
+/// An npm or uvx catalog entry starts a pinned interpreter, not a program of
+/// its own, so it proposes nothing on `PATH`; a binary entry proposes the file
+/// name of its `cmd`.
+#[test]
+fn a_catalog_npm_or_uvx_entry_gives_no_guess() {
+    for entry in [uvx(), npm()] {
+        let entry = entry_here(entry);
+        assert_eq!(
+            OwnEntry::catalog(&entry).expect("read"),
+            None,
+            "{}",
+            entry.key
+        );
+    }
+    let mut goose = binary();
+    set(&mut goose, "/targets/0/cmd", json!("bin/goose"));
+    let goose = entry_here(goose);
+    let own = OwnEntry::catalog(&goose)
+        .expect("read")
+        .expect("a binary here");
+    assert_eq!(own.guess(), "goose");
+    assert_eq!(own.args(), [Box::from("acp")]);
+    assert_eq!(
+        own.env(),
+        [Variable {
+            name: "GOOSE_MODE".into(),
+            value: "acp".into(),
+        }]
+    );
+    let elsewhere = Entry::unsigned(binary().to_string().as_bytes()).expect("an entry");
+    if elsewhere.here().is_none() {
+        assert_eq!(
+            OwnEntry::catalog(&elsewhere).expect("read"),
+            None,
+            "no target here"
+        );
+    }
+}
+
+/// A signed entry still pins what it installs, whatever an own row may omit:
+/// an artifact with no SHA-256 is refused by name.
+#[test]
+fn an_entry_whose_artifact_has_no_sha256_is_still_refused() {
+    let refused = fetched(&without("/entries/0/targets/0/artifacts/0/sha256"));
+    assert!(
+        matches!(
+            &refused,
+            Err(CatalogError::Field { field, why: "is missing" })
+                if **field == *"entries[0].targets[0].artifacts[0].sha256"
+        ),
+        "{:?}",
+        refused.map(|_| "believed")
+    );
+}
+
+/// A program the user installed is run with its own arguments, under the
+/// hosts of the signed entry it stands for, and is admitted by answering in
+/// the protocol with an `agentCapabilities` object, whatever it calls itself.
+#[test]
+fn an_own_profile_is_admitted_by_its_capabilities_and_never_by_its_name() {
+    let mut goose = binary();
+    set(&mut goose, "/targets/0/cmd", json!("bin/goose"));
+    let goose = entry_here(goose);
+    let own = OwnEntry::catalog(&goose).expect("read").expect("here");
+    let profile = CatalogProfile::from_own(
+        goose.key.clone(),
+        &own,
+        Some(&goose),
+        goose.auth_methods.clone(),
+    )
+    .expect("a profile");
+    assert_eq!(
+        profile.reach(),
+        CatalogProfile::from_entry(&goose, goose.here().expect("here"))
+            .expect("a store profile")
+            .reach()
+    );
+    let registry =
+        CatalogProfile::from_own(goose.key.clone(), &own, None, Vec::new()).expect("a profile");
+    assert!(registry.reach().is_empty() && registry.sign_in_hosts().is_empty());
+    assert!(registry.state_paths().is_empty() && registry.profile_env().is_none());
+    for answer in [
+        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true},
+               "agentInfo": {"name": "someone-else", "version": "0.0.1"}}),
+    ] {
+        let initialized = crate::acp::Initialized::read(&answer);
+        assert!(profile.admits(&initialized).is_ok(), "{answer}");
+    }
+    for answer in [
+        json!({"protocolVersion": 1}),
+        json!({"protocolVersion": 1, "agentCapabilities": null}),
+        json!({"protocolVersion": 1, "agentCapabilities": []}),
+    ] {
+        let initialized = crate::acp::Initialized::read(&answer);
+        assert!(profile.admits(&initialized).is_err(), "{answer}");
+    }
+    let request = profile.request(Vec::new(), None);
+    assert_eq!(request.arguments, ["acp"]);
 }

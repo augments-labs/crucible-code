@@ -8,21 +8,22 @@ here is whatever that table said when this build was made.
 
 | Provider | Model | Reads |
 | --- | --- | --- |
-| `anthropic` | `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5` | text, pictures, PDFs |
+| `anthropic` | `claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5` | text, pictures, PDFs |
 | `deepseek` | `deepseek-flash` | text, pictures |
 | `deepseek` | `deepseek-v4-pro` | text |
-| `google` | `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview` | text, pictures, PDFs, audio, video |
-| `meta` | `muse-wonder-1.0`, `muse-spark-1.3`, `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor` | text, pictures, PDFs, audio, video |
+| `google` | `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview` | text, pictures, PDFs, audio, video |
+| `meta` | `muse-wonder-1.0`, `muse-spark-1.3`, `muse-ember-1.0`, `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor` | text, pictures, PDFs, audio, video |
 | `mimo` | `mimo-v2.6-pro`, `mimo-v2.6-flash` | text, pictures, audio, video |
+| `minimax` | `MiniMax-M4` | text, pictures |
 | `minimax` | `MiniMax-M3.1-Flash`, `MiniMax-M3` | text, pictures, video |
 | `mistral` | `mistral-large-4` | text, pictures, PDFs |
 | `moonshot` | `k3.1-pro`, `k3.1-pro-highspeed`, `k3`, `k3-256k`, `kimi-for-coding`, `kimi-for-coding-highspeed` | text, pictures, video |
-| `openai` | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5` | text, pictures, PDFs |
-| `qwen` | `qwen3.8-max` | text, pictures, PDFs, video |
+| `openai` | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5` | text, pictures, PDFs |
+| `qwen` | `qwen4-max`, `qwen3.8-max` | text, pictures, PDFs, video |
 | `qwen` | `qwen3.8-flash`, `qwen3.7-plus`, `qwen3.6-plus` | text, pictures, video |
 | `xai` | `grok-4.7`, `grok-4.6` | text, pictures, PDFs |
 | `zai` | `glm-5.3`, `glm-5.2` | text |
-| `zai` | `glm-5.3-flash` | text, pictures, PDFs, video |
+| `zai` | `glm-5.4`, `glm-5.3-flash` | text, pictures, PDFs, video |
 
 What a model reads is not what crucible sends it: the seven providers new in
 0.44 and Mistral, which came after it, are sent text alone, as [the protocol's

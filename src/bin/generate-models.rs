@@ -22,10 +22,12 @@
 //! the database says against what this build offers: a newer model in a family
 //! crucible offers, a coding model of a family crucible does not offer from a
 //! provider it does, an offered model gone or deprecated, rungs listed apart
-//! from the ones offered, and an offered model released or revised after its
-//! provider's `reviewed` day. It exits 0 with nothing to report, 1 with
-//! something, and 2 when the input could not be read. A scheduled workflow runs
-//! it, and what it reports is settled by hand from the vendors' own pages.
+//! from the ones offered, an offered model released or revised after its
+//! provider's `reviewed` day, and a model its vendor's terms count as a Preview
+//! model by its name that nothing holds or declines. It exits 0 with nothing to
+//! report, 1 with something, and 2 when the input could not be read. A
+//! scheduled workflow runs it, and what it reports is settled by hand from the
+//! vendors' own pages.
 //!
 //! Every model crucible offers is named here, against the key the database
 //! spells it with. The two are not always the same word: one vendor is asked
@@ -66,6 +68,12 @@ use serde_json::Value;
 const OFFERED: &[Offer] = &[
     (
         "anthropic",
+        "claude-fable-5-2",
+        Some("claude-fable-5-2"),
+        None,
+    ),
+    (
+        "anthropic",
         "claude-fable-5-1",
         Some("claude-fable-5-1"),
         None,
@@ -102,13 +110,18 @@ const OFFERED: &[Offer] = &[
         Some("claude-haiku-4-5"),
         None,
     ),
-    // The database says 32,768 output; the vendor's model page (read
-    // 2026-11-05) says 65,536 by default and, "with long decode", up to
-    // 1,048,576. The row takes the database's smaller figure: it costs answer
-    // room and refuses no request.
-    ("google", "gemini-4-argon", Some("gemini-4-argon"), None),
+    // The database says 32,768 output for Carbon; the vendor's model page
+    // (read 2026-12-07) says 65,536. The row takes the database's smaller
+    // figure: it costs answer room and refuses no request.
+    ("google", "gemini-4-carbon", Some("gemini-4-carbon"), None),
+    ("google", "gemini-4-neon", Some("gemini-4-neon"), None),
+    (
+        "google",
+        "gemini-4-hydrogen",
+        Some("gemini-4-hydrogen"),
+        None,
+    ),
     ("google", "gemini-3.8-flash", Some("gemini-3.8-flash"), None),
-    ("google", "gemini-3.7-flash", Some("gemini-3.7-flash"), None),
     ("google", "gemini-3.6-flash", Some("gemini-3.6-flash"), None),
     (
         "google",
@@ -139,6 +152,7 @@ const OFFERED: &[Offer] = &[
     ("deepseek", "deepseek-v4-pro", Some("deepseek-v4-pro"), None),
     ("meta", "muse-wonder-1.0", Some("muse-wonder-1.0"), None),
     ("meta", "muse-spark-1.3", Some("muse-spark-1.3"), None),
+    ("meta", "muse-ember-1.0", Some("muse-ember-1.0"), None),
     (
         "meta",
         "muse-spark-1.3-contributor",
@@ -160,8 +174,11 @@ const OFFERED: &[Offer] = &[
         Some("MiniMax-M3.1-Flash"),
         None,
     ),
+    ("minimax", "MiniMax-M4", Some("MiniMax-M4"), None),
     ("minimax", "MiniMax-M3", Some("MiniMax-M3"), None),
     ("mistral", "mistral-large-4", Some("mistral-large-4"), None),
+    ("openai", "gpt-6.2-astra", Some("gpt-6.2-astra"), None),
+    ("openai", "gpt-6.2-sol", Some("gpt-6.2-sol"), None),
     ("openai", "gpt-6-astra", Some("gpt-6-astra"), None),
     ("openai", "gpt-6.1-sol", Some("gpt-6.1-sol"), None),
     ("openai", "gpt-6.1-terra", Some("gpt-6.1-terra"), None),
@@ -171,12 +188,14 @@ const OFFERED: &[Offer] = &[
     ("openai", "gpt-5.6-terra", Some("gpt-5.6-terra"), None),
     ("openai", "gpt-5.6-luna", Some("gpt-5.6-luna"), None),
     ("openai", "gpt-5.5", Some("gpt-5.5"), None),
+    ("qwen", "qwen4-max", Some("qwen4-max"), None),
     ("qwen", "qwen3.8-max", Some("qwen3.8-max"), None),
     ("qwen", "qwen3.8-flash", Some("qwen3.8-flash"), None),
     ("qwen", "qwen3.7-plus", Some("qwen3.7-plus"), None),
     ("qwen", "qwen3.6-plus", Some("qwen3.6-plus"), None),
     ("xai", "grok-4.7", Some("grok-4.7"), None),
     ("xai", "grok-4.6", Some("grok-4.6"), None),
+    ("zai", "glm-5.4", Some("glm-5.4"), None),
     ("zai", "glm-5.3", Some("glm-5.3"), None),
     ("zai", "glm-5.3-flash", Some("glm-5.3-flash"), None),
     ("zai", "glm-5.2", Some("glm-5.2"), None),
@@ -194,6 +213,26 @@ type Offer = (
 /// Models the drift check has reported and that crucible chose not to offer,
 /// and why, so that a decision once made is not put again every fortnight.
 const PASSED: &[(&str, &str, &str)] = &[
+    (
+        "openai",
+        "gpt-6.2-astra-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6.2-sol-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6-astra-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6.1-sol-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
     (
         "openai",
         "gpt-daybreak-red-latest",
@@ -214,12 +253,6 @@ const PASSED: &[(&str, &str, &str)] = &[
         "qwen3.8-omni-flash",
         "the vendor's audio and video model; its coding models are the 3.8 max and flash already offered",
     ),
-    ("google", "gemini-2.5-flash-lite", "family not chosen"),
-    ("google", "gemini-3.1-flash-lite", "family not chosen"),
-    ("google", "gemini-3.5-flash-lite", "family not chosen"),
-    ("google", "gemini-flash-lite-latest", "family not chosen"),
-    ("google", "gemma-4-26b-a4b-it", "family not chosen"),
-    ("google", "gemma-4-31b-it", "family not chosen"),
     (
         "mistral",
         "voxtral-small-latest",
@@ -300,27 +333,83 @@ const PASSED: &[(&str, &str, &str)] = &[
         "zai-glm-5-3",
         "not chosen with Mistral's first model",
     ),
-    ("openai", "gpt-4.1-mini", "family not chosen"),
-    ("openai", "gpt-4o-mini", "family not chosen"),
-    ("openai", "gpt-5-mini", "family not chosen"),
-    ("openai", "gpt-5-nano", "family not chosen"),
-    ("openai", "gpt-5-pro", "family not chosen"),
-    ("openai", "gpt-5.2-pro", "family not chosen"),
-    ("openai", "gpt-5.3-codex", "family not chosen"),
-    ("openai", "gpt-5.3-codex-spark", "family not chosen"),
-    ("openai", "gpt-5.4-mini", "family not chosen"),
-    ("openai", "gpt-5.4-nano", "family not chosen"),
-    ("openai", "gpt-5.4-pro", "family not chosen"),
-    ("openai", "gpt-5.5-pro", "family not chosen"),
-    ("openai", "o3", "family not chosen"),
-    ("openai", "o3-pro", "family not chosen"),
-    ("qwen", "deepseek-v4-flash-0731", "family not chosen"),
-    ("qwen", "glm-5.2", "family not chosen"),
-    ("qwen", "kimi-k3", "family not chosen"),
-    ("qwen", "qwen3.6-flash", "family not chosen"),
-    ("xai", "grok-build-0.1", "family not chosen"),
-    ("zai", "glm-4.5-air", "family not chosen"),
+    (
+        "mistral",
+        "zai-glm-5-4",
+        "Z.ai's model as Mistral resells it; crucible offers it from Z.ai",
+    ),
+    (
+        "zai",
+        "glm-5.3-flashx-legal",
+        "a form of glm-5.3-flashx for legal work, not for coding",
+    ),
 ];
+
+/// Families of a provider crucible offers that it chose not to offer, and why:
+/// every model the database files under one, a later one included, is
+/// declined with it until the row is removed. A model declined on its own
+/// stays in [`PASSED`].
+const PASSED_FAMILIES: &[(&str, &str, &str)] = &[
+    ("google", "gemini-flash-lite", "not chosen"),
+    ("google", "gemma", "not chosen"),
+    (
+        "mistral",
+        "ministral",
+        "not chosen with Mistral's first model",
+    ),
+    ("openai", "gpt-codex", "not chosen"),
+    ("openai", "gpt-codex-spark", "not chosen"),
+    ("openai", "gpt-mini", "not chosen"),
+    ("openai", "gpt-nano", "not chosen"),
+    ("openai", "gpt-pro", "not chosen"),
+    ("openai", "o", "not chosen"),
+    ("openai", "o-pro", "not chosen"),
+    ("qwen", "deepseek-flash", "not chosen"),
+    ("qwen", "glm", "not chosen"),
+    ("qwen", "kimi", "not chosen"),
+    ("qwen", "kimi-pro", "not chosen"),
+    (
+        "qwen",
+        "macaron-tall",
+        "a third party's model Model Studio resells, not Qwen's own",
+    ),
+    (
+        "qwen",
+        "macaron-venti",
+        "a third party's model Model Studio resells, not Qwen's own",
+    ),
+    (
+        "qwen",
+        "qwen",
+        "the open-weight models Model Studio also serves; the max, flash and plus models are offered",
+    ),
+    ("xai", "grok-build", "not chosen"),
+    ("zai", "glm-air", "not chosen"),
+    ("zai", "glm-turbo", "not chosen"),
+    (
+        "zai",
+        "glmv",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+    (
+        "zai",
+        "glmv-flash",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+    (
+        "zai",
+        "glmv-turbo",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+];
+
+/// The provider whose terms name a Preview model by the start of its name, and
+/// that start. Mistral's commercial terms (§4.3, read 2026-11-05) count among
+/// its Preview models "those identifiable by the prefix “labs”", and it may
+/// train on what one is sent; so every such model the database lists is
+/// reported, whatever it can do, until a warned route holds it or `PASSED`
+/// declines it by name. A family declined whole does not quiet one.
+const PREVIEW: (&str, &str) = ("mistral", "labs-");
 
 /// Offered models whose rungs crucible keeps apart from the database's, and
 /// why: the vendor's own pages are the authority, and the database is not.
@@ -394,11 +483,19 @@ fn drifted(database: &Value) -> i32 {
     };
     let rungs =
         |provider: &str, model: &str| crucible_app::providers::rungs(&providers, provider, model);
-    let found = drift(database, OFFERED, PASSED, KEPT, &rungs, &|provider| {
-        crucible_app::providers::offered(&providers)
-            .find(|one| one.name == provider)
-            .map(|one| one.reviewed)
-    });
+    let found = drift(
+        database,
+        OFFERED,
+        PASSED,
+        PASSED_FAMILIES,
+        KEPT,
+        &rungs,
+        &|provider| {
+            crucible_app::providers::offered(&providers)
+                .find(|one| one.name == provider)
+                .map(|one| one.reviewed)
+        },
+    );
     if found.is_empty() {
         return 0;
     }
@@ -567,6 +664,9 @@ enum Finding {
         listed: Vec<Effort>,
         offered: Vec<Effort>,
     },
+    /// A model its vendor's terms count as a Preview model by its name, which
+    /// no warned route holds and nobody has declined.
+    Preview { provider: &'static str, key: String },
 }
 
 /// What the database says against what this build offers.
@@ -574,19 +674,26 @@ enum Finding {
 /// Read through [`OFFERED`] and [`listed`], so the providers it looks at and the
 /// keys it reads are the generator's own, and it never proposes a provider
 /// crucible does not already offer; a family it does not offer is reported as a
-/// lead and chosen by hand. A newer
-/// model is one released after every offered model of its family, that calls
-/// tools and answers in text, and that nobody has declined in `passed`. Rungs
-/// are compared only where the database lists effort at all, since one that
-/// lists none says nothing either way, only in the words crucible's ladder
-/// has, and not for a model whose difference is `kept`.
-// Six inputs of one comparison, each a different kind of thing and each named
+/// lead and chosen by hand, unless that model is declined in `passed` or that
+/// provider's family is declined whole in `passed_families`, which quiets every
+/// model of it, a later one included. A newer model is one released after every
+/// offered model of its family, that calls tools and answers in text, and that
+/// nobody has declined in `passed`.
+/// Rungs are compared only where the database lists effort at all, since one
+/// that lists none says nothing either way, only in the words crucible's
+/// ladder has, and not for a model whose difference is `kept`. A model named as
+/// a [`PREVIEW`] model is reported whether or not a coding session could ask
+/// for it, unless the hold `crucible_app::content_use` builds already warns of
+/// its route or `passed` declines it by name; that rule reads its one provider
+/// from [`PREVIEW`], which is offered, rather than from `offered`.
+// Seven inputs of one comparison, each a different kind of thing and each named
 // at its two call sites; a struct holding them would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn drift(
     database: &Value,
     offered: &[Offer],
     passed: &[(&str, &str, &str)],
+    passed_families: &[(&str, &str, &str)],
     kept: &[(&str, &str, &str)],
     rungs: &dyn Fn(&str, &str) -> Vec<Effort>,
     reviewed: &dyn Fn(&str) -> Option<&str>,
@@ -687,13 +794,37 @@ fn drift(
             };
             let declined = passed
                 .iter()
-                .any(|(of, declined, _)| *of == provider && declined == key);
+                .any(|(of, declined, _)| *of == provider && declined == key)
+                || passed_families
+                    .iter()
+                    .any(|(of, declined, _)| *of == provider && *declined == family);
             if !families.contains(&(provider, family)) && !declined && coding(entry) {
                 found.push(Finding::Family {
                     provider,
                     family: family.to_owned(),
                     key: key.clone(),
                     released: word(entry, "release_date").unwrap_or_default().to_owned(),
+                });
+            }
+        }
+    }
+
+    let (provider, prefix) = PREVIEW;
+    let held = crucible_app::content_use::Routes::production();
+    if let Some(models) = database
+        .get(listed(provider))
+        .and_then(|provider| provider.get("models"))
+        .and_then(Value::as_object)
+    {
+        for key in models.keys().filter(|key| key.starts_with(prefix)) {
+            let declined = passed
+                .iter()
+                .any(|(of, declined, _)| *of == provider && declined == key);
+            let route = crucible_app::content_use::model_route(provider, key);
+            if !declined && held.warned(&route).is_none() {
+                found.push(Finding::Preview {
+                    provider,
+                    key: key.clone(),
                 });
             }
         }
@@ -814,6 +945,13 @@ fn reported(found: &[Finding]) -> String {
                 "- {provider}: `{model}` lists {}; crucible offers {}.",
                 spelled(listed),
                 spelled(offered)
+            ),
+            Finding::Preview { provider, key } => writeln!(
+                out,
+                "- {provider}: `{}` is a Preview model by its vendor's terms, and nothing \
+                 asks before it is sent: hold it by name in `WARNED`, or decline it in \
+                 `PASSED` only where its vendor no longer counts it a Preview model.",
+                shown(key)
             ),
         };
     }
@@ -1012,8 +1150,8 @@ mod tests {
     #[test]
     fn all_six_new_model_entries_are_regenerated_under_their_exact_names() {
         for (provider, model) in [
+            ("google", "gemini-4-hydrogen"),
             ("google", "gemini-3.8-flash"),
-            ("google", "gemini-3.7-flash"),
             ("google", "gemini-3.6-flash"),
             ("google", "gemini-3.1-pro-preview"),
             ("anthropic", "claude-fable-5-1"),
@@ -1133,7 +1271,7 @@ mod tests {
         }));
 
         assert_eq!(
-            drift(&database, SHIPPED, &[], &[], &every, &unreviewed),
+            drift(&database, SHIPPED, &[], &[], &[], &every, &unreviewed),
             vec![Finding::Newer {
                 provider: "anthropic",
                 family: String::from("claude-opus"),
@@ -1151,7 +1289,7 @@ mod tests {
             "deepseek-flash": listing("deepseek-flash", "2026-10-17", RUNGS),
         } } });
         let on = |database: &Value, offered: &[Offer], day: &'static str| {
-            drift(database, offered, &[], &[], &every, &|_| Some(day))
+            drift(database, offered, &[], &[], &[], &every, &|_| Some(day))
         };
 
         assert_eq!(
@@ -1195,7 +1333,7 @@ mod tests {
             "no-family": with(listing("x", "2026-10-16", RUNGS), "/family", Value::Null),
         } } });
         let passed = [("google", "gemini-4-declined", "declined")];
-        let mut shown: Vec<_> = drift(&database, &[flash], &passed, &[], &every, &unreviewed)
+        let mut shown: Vec<_> = drift(&database, &[flash], &passed, &[], &[], &every, &unreviewed)
             .into_iter()
             .filter_map(|one| match one {
                 Finding::Family { key, family, .. } => Some((family, key)),
@@ -1227,7 +1365,7 @@ mod tests {
         }));
 
         assert_eq!(
-            drift(&database, SHIPPED, &[], &[], &every, &unreviewed),
+            drift(&database, SHIPPED, &[], &[], &[], &every, &unreviewed),
             Vec::new(),
             "an offered entry without a date still makes its family offered"
         );
@@ -1251,6 +1389,92 @@ mod tests {
         assert!(
             report.contains("A family is a product decision"),
             "{report}"
+        );
+    }
+
+    #[test]
+    fn drift_writes_a_labs_finding_and_says_to_hold_or_decline_it() {
+        let report = reported(&[Finding::Preview {
+            provider: "mistral",
+            key: String::from("labs-x"),
+        }]);
+
+        assert!(
+            report.contains(
+                "- mistral: `labs-x` is a Preview model by its vendor's terms, and nothing \
+                 asks before it is sent: hold it by name in `WARNED`, or decline it in \
+                 `PASSED` only where its vendor no longer counts it a Preview model.\n"
+            ),
+            "{report}"
+        );
+
+        let forged = reported(&[Finding::Preview {
+            provider: "mistral",
+            key: String::from("labs-a`b\nc"),
+        }]);
+
+        assert_eq!(
+            forged.lines().filter(|line| line.starts_with("- ")).count(),
+            1,
+            "{forged}"
+        );
+        assert!(
+            forged.contains("- mistral: `labs-abc` is a Preview"),
+            "{forged}"
+        );
+    }
+
+    #[test]
+    fn drift_leaves_a_family_declined_whole_unreported() {
+        // `kimi` is declined whole for qwen and not for moonshot: a family is
+        // its provider's, and the same name under another provider is another
+        // family. Declining a family the provider offers quiets nothing.
+        let offered: [Offer; 2] = [
+            ("qwen", "qwen3.8-max", Some("qwen3.8-max"), None),
+            ("moonshot", "k3", Some("kimi-k3"), None),
+        ];
+        let database = json!({
+            "alibaba": { "models": {
+                "qwen3.8-max": listing("qwen", "2026-09-01", RUNGS),
+                "qwen3.9-max": listing("qwen", "2026-10-01", RUNGS),
+                "kimi-k9": listing("kimi", "2026-10-02", RUNGS),
+            } },
+            "moonshotai": { "models": {
+                "kimi-k3": listing("kimi-k3", "2026-09-01", RUNGS),
+                "kimi-k9": listing("kimi", "2026-10-02", RUNGS),
+            } },
+        });
+        let families = [
+            ("qwen", "kimi", "fabricated"),
+            ("qwen", "qwen", "fabricated"),
+        ];
+
+        assert_eq!(
+            drift(
+                &database,
+                &offered,
+                &[],
+                &families,
+                &[],
+                &every,
+                &unreviewed
+            ),
+            vec![
+                Finding::Newer {
+                    provider: "qwen",
+                    family: String::from("qwen"),
+                    key: String::from("qwen3.9-max"),
+                    released: String::from("2026-10-01"),
+                },
+                Finding::Family {
+                    provider: "moonshot",
+                    family: String::from("kimi"),
+                    key: String::from("kimi-k9"),
+                    released: String::from("2026-10-02"),
+                },
+            ],
+            "qwen's kimi is declined, moonshot's is not, and qwen's own family still \
+             reports a newer model"
         );
     }
 
@@ -1303,10 +1527,76 @@ mod tests {
         let passed = [("anthropic", "claude-opus-declined", "fabricated")];
 
         assert_eq!(
-            drift(&database, SHIPPED, &passed, &[], &every, &unreviewed),
+            drift(&database, SHIPPED, &passed, &[], &[], &every, &unreviewed),
             Vec::new(),
             "an image model, a model that calls no tools, a retired one and one \
              already declined are all quiet"
+        );
+    }
+
+    #[test]
+    fn drift_reports_a_labs_model_no_coding_session_could_be_asked() {
+        let offered: [Offer; 2] = [
+            ("mistral", "mistral-large-4", Some("mistral-large-4"), None),
+            (
+                "anthropic",
+                "claude-opus-5-5",
+                Some("claude-opus-5-5"),
+                None,
+            ),
+        ];
+        let database = json!({
+            "mistral": { "models": {
+                "mistral-large-4": listing("mistral-large", "2026-09-01", RUNGS),
+                "labs-x": with(listing("devstral", "2026-10-01", RUNGS), "/tool_call", json!(false)),
+                "labs-y": with(listing("devstral", "2026-10-02", RUNGS), "/status", json!("deprecated")),
+                "labs-z": with(
+                    listing("devstral", "2026-10-03", RUNGS),
+                    "/modalities/output",
+                    json!(["text", "image"]),
+                ),
+                "labs-devstral-small-2512": listing("devstral", "2025-12-01", RUNGS),
+                "mistral-labs-w": listing("mistral-labs", "2026-10-04", RUNGS),
+                "labs-u": listing("devstral", "2026-10-05", RUNGS),
+                "labs-t": listing("leanstral", "2026-10-06", RUNGS),
+            } },
+            "anthropic": { "models": {
+                "claude-opus-5-5": listing("claude-opus", "2026-09-01", RUNGS),
+                "labs-v": listing("claude-labs", "2026-10-07", RUNGS),
+            } },
+        });
+        let passed = [("mistral", "labs-u", "fabricated")];
+        let families = [("mistral", "leanstral", "fabricated")];
+
+        let mut shown: Vec<_> = drift(
+            &database,
+            &offered,
+            &passed,
+            &families,
+            &[],
+            &every,
+            &unreviewed,
+        )
+        .into_iter()
+        .filter_map(|one| match one {
+            Finding::Preview { provider, key } => Some((provider, key)),
+            _ => None,
+        })
+        .collect();
+        shown.sort();
+
+        assert_eq!(
+            shown,
+            vec![
+                ("mistral", String::from("labs-t")),
+                ("mistral", String::from("labs-x")),
+                ("mistral", String::from("labs-y")),
+                ("mistral", String::from("labs-z")),
+            ],
+            "a labs model with no tools, a retired one, one not answering in text \
+             alone and one of a family declined whole are reported; one already held, \
+             a name with labs inside it, another provider's labs model and one declined \
+             by name are not"
         );
     }
 
@@ -1324,6 +1614,7 @@ mod tests {
                 SHIPPED,
                 &[],
                 &[],
+                &[],
                 &every,
                 &unreviewed
             ),
@@ -1336,6 +1627,7 @@ mod tests {
             drift(
                 &database(&json!({ "claude-opus-5-5": retired })),
                 SHIPPED,
+                &[],
                 &[],
                 &[],
                 &every,
@@ -1356,7 +1648,7 @@ mod tests {
         }));
 
         assert_eq!(
-            drift(&database, SHIPPED, &[], &[], &fewer, &unreviewed),
+            drift(&database, SHIPPED, &[], &[], &[], &fewer, &unreviewed),
             vec![Finding::Rungs {
                 provider: "anthropic",
                 model: "claude-opus-5-5",
@@ -1376,7 +1668,7 @@ mod tests {
         let kept = [("anthropic", "claude-opus-5-5", "fabricated")];
 
         assert_eq!(
-            drift(&database, SHIPPED, &[], &kept, &fewer, &unreviewed),
+            drift(&database, SHIPPED, &[], &[], &kept, &fewer, &unreviewed),
             vec![]
         );
     }
@@ -1418,6 +1710,7 @@ mod tests {
             drift(
                 &database(&json!({ "claude-opus-5-5": unlisted })),
                 SHIPPED,
+                &[],
                 &[],
                 &[],
                 &every,
@@ -1471,6 +1764,34 @@ mod tests {
     }
 
     #[test]
+    fn the_generator_s_list_and_the_registry_name_the_same_models() {
+        // The registry is held to the checked-in table, and the table is
+        // written from this list only when somebody runs the generator, so a
+        // row dropped from the list, or one added for a provider the registry
+        // lacks, passes every other test until the next refresh. Two sources
+        // of one fact, held to one answer here, whatever key the database
+        // spells each model with.
+        let providers = crucible_app::providers::providers()
+            .expect("the built-in providers register")
+            .snapshot();
+        let offered: BTreeSet<(&str, &str)> = crucible_app::providers::offered(&providers)
+            .flat_map(|one| one.models.iter().map(move |model| (one.name, model.name)))
+            .collect();
+        let listed: BTreeSet<(&str, &str)> = OFFERED
+            .iter()
+            .map(|(provider, model, ..)| (*provider, *model))
+            .collect();
+
+        let unlisted: Vec<_> = offered.difference(&listed).collect();
+        let unoffered: Vec<_> = listed.difference(&offered).collect();
+        assert!(
+            unlisted.is_empty() && unoffered.is_empty(),
+            "offered by the registry and missing from the list: {unlisted:?}; \
+             listed and offered by nobody: {unoffered:?}"
+        );
+    }
+
+    #[test]
     fn every_rung_difference_kept_is_on_a_model_offered_and_says_why() {
         for (provider, key, why) in KEPT {
             assert!(
@@ -1502,6 +1823,20 @@ mod tests {
             assert!(
                 !why.is_empty(),
                 "{provider}/{key} is declined for no reason"
+            );
+        }
+    }
+
+    #[test]
+    fn every_declined_family_is_an_offered_provider_s_and_says_why() {
+        for (provider, family, why) in PASSED_FAMILIES {
+            assert!(
+                OFFERED.iter().any(|(offered, ..)| offered == provider),
+                "{provider} is no provider crucible offers"
+            );
+            assert!(
+                !why.is_empty(),
+                "{provider}'s {family} family is declined for no reason"
             );
         }
     }

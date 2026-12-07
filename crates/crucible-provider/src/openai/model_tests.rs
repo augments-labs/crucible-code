@@ -78,7 +78,9 @@ fn astra_exact_rates_and_capabilities_respect_route_revision_retention_and_long_
                     MODEL,
                     Some(MODEL),
                     Some(tokens),
-                    PromptCacheRetentionClass::ProviderDefault,
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::ProviderDefault,
+                    ),
                     date,
                 )
                 .unwrap();
@@ -113,7 +115,13 @@ fn astra_exact_rates_and_capabilities_respect_route_revision_retention_and_long_
         ] {
             assert!(
                 provider
-                    .prompt_cache_pricing(MODEL, revision, Some(1000), retention, at)
+                    .prompt_cache_pricing(
+                        MODEL,
+                        revision,
+                        Some(1000),
+                        crucible_models::PromptCachePricedRetention::NotSelected(retention),
+                        at
+                    )
                     .unwrap()
                     .is_none()
             );
@@ -138,7 +146,9 @@ fn terra_prices_the_published_rates_and_doubles_input_and_cache_over_272k() {
                 TERRA,
                 Some(TERRA),
                 Some(tokens),
-                PromptCacheRetentionClass::Ephemeral,
+                crucible_models::PromptCachePricedRetention::NotSelected(
+                    PromptCacheRetentionClass::Ephemeral,
+                ),
                 date,
             )
             .unwrap()
@@ -160,12 +170,84 @@ fn terra_prices_the_published_rates_and_doubles_input_and_cache_over_272k() {
             TERRA,
             Some(TERRA),
             Some(1000),
-            PromptCacheRetentionClass::Ephemeral,
+            crucible_models::PromptCachePricedRetention::NotSelected(
+                PromptCacheRetentionClass::Ephemeral
+            ),
             date
         )
         .unwrap()
         .is_none()
     );
+}
+
+#[test]
+fn sol_and_luna_price_their_published_rates_and_double_input_and_cache_over_272k() {
+    // Input, cached input, a 30-minute cache write and output, per million
+    // tokens, as each model's page states them for up to and including 272K
+    // input tokens.
+    let reviewed = PricingDate::new(2026, 11, 11);
+    let (keyed, _) = provider(VENDOR, "");
+    let (plan, _) = provider(SUBSCRIPTION, "");
+    for (model, input, read, write, output) in [
+        (
+            "gpt-6.1-sol",
+            2_000_000_000,
+            100_000_000,
+            2_500_000_000,
+            10_000_000_000,
+        ),
+        (
+            "gpt-6-sol",
+            2_000_000_000,
+            200_000_000,
+            2_500_000_000,
+            10_000_000_000,
+        ),
+        (
+            "gpt-6-luna",
+            100_000_000,
+            10_000_000,
+            125_000_000,
+            500_000_000,
+        ),
+    ] {
+        let asked = |provider: &OpenAi, tokens, at| {
+            provider
+                .prompt_cache_pricing(
+                    model,
+                    Some(model),
+                    Some(tokens),
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::Ephemeral,
+                    ),
+                    at,
+                )
+                .unwrap()
+        };
+        // Over 272K the whole request is priced at twice the input and cache
+        // rates and one and a half times the output rate.
+        for (tokens, doubled, output) in [(272_000, 1, output), (272_001, 2, output * 3 / 2)] {
+            let price = asked(&keyed, tokens, reviewed)
+                .unwrap_or_else(|| panic!("{model} has no price on the published API"));
+            assert_eq!(
+                price.rates().uncached_input,
+                rate(doubled * input),
+                "{model}"
+            );
+            assert_eq!(price.rates().cache_read, rate(doubled * read), "{model}");
+            assert_eq!(
+                price.rates().cache_write_or_creation,
+                rate(doubled * write),
+                "{model}"
+            );
+            assert_eq!(price.rates().output, rate(output), "{model}");
+        }
+        assert!(asked(&plan, 1_000, reviewed).is_none(), "{model}");
+        assert!(
+            asked(&keyed, 1_000, PricingDate::new(2026, 11, 10)).is_none(),
+            "{model} is priced before its page was read"
+        );
+    }
 }
 
 #[test]
@@ -248,4 +330,66 @@ fn astra_unreported_cache_writes_are_unknown_not_assumed_free() {
     assert_eq!(usage.input.cache_read, Some(20));
     assert_eq!(usage.input.cache_write_or_creation, None);
     assert_eq!(usage.input.uncached, None);
+}
+
+#[test]
+fn gpt_6_2_prices_its_published_rates_from_the_day_its_pages_were_read() {
+    // Input, cached input, a 30-minute cache write and output, per million
+    // tokens, as each model's page states them for up to and including 272K
+    // input tokens; over it, input and cache double and output is one and a
+    // half times.
+    let reviewed = PricingDate::new(2026, 12, 7);
+    let (keyed, _) = provider(VENDOR, "");
+    let (plan, _) = provider(SUBSCRIPTION, "");
+    for (model, input, read, write, output) in [
+        (
+            "gpt-6.2-astra",
+            8_000_000_000,
+            400_000_000,
+            10_000_000_000,
+            40_000_000_000,
+        ),
+        (
+            "gpt-6.2-sol",
+            2_000_000_000,
+            100_000_000,
+            2_500_000_000,
+            10_000_000_000,
+        ),
+    ] {
+        let asked = |provider: &OpenAi, tokens, at| {
+            provider
+                .prompt_cache_pricing(
+                    model,
+                    Some(model),
+                    Some(tokens),
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::Ephemeral,
+                    ),
+                    at,
+                )
+                .unwrap()
+        };
+        for (tokens, doubled, output) in [(272_000, 1, output), (272_001, 2, output * 3 / 2)] {
+            let price = asked(&keyed, tokens, reviewed)
+                .unwrap_or_else(|| panic!("{model} has no price on the published API"));
+            assert_eq!(
+                price.rates().uncached_input,
+                rate(doubled * input),
+                "{model}"
+            );
+            assert_eq!(price.rates().cache_read, rate(doubled * read), "{model}");
+            assert_eq!(
+                price.rates().cache_write_or_creation,
+                rate(doubled * write),
+                "{model}"
+            );
+            assert_eq!(price.rates().output, rate(output), "{model}");
+        }
+        assert!(asked(&plan, 1_000, reviewed).is_none(), "{model}");
+        assert!(
+            asked(&keyed, 1_000, PricingDate::new(2026, 12, 6)).is_none(),
+            "{model} is priced before its page was read"
+        );
+    }
 }

@@ -19,15 +19,17 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_LOCK_VIOLATION,
-    ERROR_NOT_SUPPORTED, ERROR_SUCCESS, GENERIC_WRITE, HANDLE, RtlNtStatusToDosError,
+    ERROR_NOT_SUPPORTED, ERROR_SUCCESS, GENERIC_WRITE, HANDLE, LocalFree, RtlNtStatusToDosError,
 };
 use windows_sys::Win32::Security::Authorization::{
-    SE_FILE_OBJECT, SetNamedSecurityInfoW, SetSecurityInfo,
+    GetSecurityInfo, SE_FILE_OBJECT, SetNamedSecurityInfoW, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_FLAGS, ACL, ACL_REVISION, AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE,
-    DACL_SECURITY_INFORMATION, GetLengthSid, GetTokenInformation, InitializeAcl,
-    OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER,
+    ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION,
+    AclSizeInformation, AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
+    EqualSid, GetAce, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl,
+    GetTokenInformation, InitializeAcl, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PRESENT, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
     TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
@@ -46,10 +48,12 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 const CLAIM_OFFSET_HIGH: u32 = 0x4000_0000;
 const CLAIM_OFFSET_LOW: u32 = 0;
 
+/// Win32 ACE type for an access-allowed entry (`ACCESS_ALLOWED_ACE_TYPE`).
+const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+
 pub(super) fn directory(path: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(path)?;
-    reject_reparse(path)?;
-    narrow(path, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)
+    let dir = held(path)?;
+    narrow_open(&dir, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)
 }
 
 pub(super) fn append(path: &Path) -> io::Result<File> {
@@ -120,8 +124,16 @@ pub(super) fn tighten_open(file: &File) -> io::Result<bool> {
 
 /// Makes the object `file` holds owner-only through the handle, so a name
 /// changed meanwhile cannot move the list to another object.
+///
+/// For a directory (`inherited != 0`), skips `SetSecurityInfo` when the handle
+/// already holds the exact protected owner-only DACL: calling `SetSecurityInfo`
+/// with inheritable ACEs propagates across every existing child in the tree,
+/// turning repeated writes in one directory quadratic in its entry count.
 fn narrow_open(file: &File, inherited: ACE_FLAGS) -> io::Result<()> {
     let user = Sid::current()?;
+    if inherited != 0 && already_narrowed(file, user.as_psid(), inherited) {
+        return Ok(());
+    }
     let mut list = AccessList::granting(user.as_psid(), inherited)?;
 
     // SAFETY: `file` is a live handle and `list` is initialized for its
@@ -143,6 +155,105 @@ fn narrow_open(file: &File, inherited: ACE_FLAGS) -> io::Result<()> {
         Err(io::Error::from_raw_os_error(
             i32::try_from(status).unwrap_or(-1),
         ))
+    }
+}
+
+/// Owns a security descriptor allocated by `GetSecurityInfo`.
+struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+impl Drop for SecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `GetSecurityInfo` allocates the descriptor with
+            // `LocalAlloc` and transfers ownership to the caller.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+}
+
+/// Whether `file` already holds a protected DACL with exactly one entry
+/// granting `FILE_ALL_ACCESS` and `inherited` flags to `sid` alone. Any query
+/// error returns `false` so the caller re-applies the DACL unconditionally.
+fn already_narrowed(file: &File, sid: PSID, inherited: ACE_FLAGS) -> bool {
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `file` is a live handle opened with `READ_CONTROL`, and the two
+    // out pointers receive pointers into the returned `LocalAlloc` descriptor.
+    let status = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut dacl,
+            std::ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    let _owned = SecurityDescriptor(descriptor);
+    if status != ERROR_SUCCESS || descriptor.is_null() || dacl.is_null() {
+        return false;
+    }
+
+    let mut control = 0_u16;
+    let mut revision = 0_u32;
+    // SAFETY: `descriptor` is a valid security descriptor owned until return.
+    if unsafe { GetSecurityDescriptorControl(descriptor, &raw mut control, &raw mut revision) } == 0
+    {
+        return false;
+    }
+    let required = SE_DACL_PRESENT | SE_DACL_PROTECTED;
+    if control & required != required {
+        return false;
+    }
+
+    let mut info = ACL_SIZE_INFORMATION::default();
+    let info_size = u32::try_from(size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(u32::MAX);
+    // SAFETY: `dacl` points inside `descriptor`, which stays live through this
+    // call, and `info` has `info_size` writable bytes for `AclSizeInformation`.
+    if unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut info).cast::<c_void>(),
+            info_size,
+            AclSizeInformation,
+        )
+    } == 0
+        || info.AceCount != 1
+    {
+        return false;
+    }
+
+    let mut ace_slot = std::mem::MaybeUninit::<*mut c_void>::uninit();
+    // SAFETY: `dacl` is valid and `info.AceCount == 1`, so index 0 exists and
+    // `GetAce` writes the ACE pointer into `ace_slot` on a non-zero return.
+    if unsafe { GetAce(dacl, 0, ace_slot.as_mut_ptr()) } == 0 {
+        return false;
+    }
+    // SAFETY: `GetAce` returned non-zero above, so `ace_slot` is initialized
+    // with a pointer into `descriptor`, which stays live until return.
+    let ace_ptr = unsafe { ace_slot.assume_init() };
+    if ace_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: every ACE in a valid kernel ACL starts with a DWORD-aligned
+    // `ACE_HEADER`, and we verify both its type and byte length before reading
+    // `ACCESS_ALLOWED_ACE`.
+    let header = unsafe { *ace_ptr.cast::<ACE_HEADER>() };
+    if header.AceType != ACCESS_ALLOWED_ACE_TYPE
+        || u32::from(header.AceFlags) != inherited
+        || usize::from(header.AceSize) < size_of::<ACCESS_ALLOWED_ACE>()
+    {
+        return false;
+    }
+    let ace = ace_ptr.cast::<ACCESS_ALLOWED_ACE>();
+    // SAFETY: `header` confirmed an `ACCESS_ALLOWED_ACE` at least as large as
+    // `ACCESS_ALLOWED_ACE`; `SidStart` begins a complete SID owned by the kernel
+    // descriptor, and `sid` points into the caller's live token buffer.
+    unsafe {
+        (*ace).Mask == FILE_ALL_ACCESS
+            && EqualSid(std::ptr::addr_of!((*ace).SidStart).cast_mut().cast(), sid) != 0
     }
 }
 

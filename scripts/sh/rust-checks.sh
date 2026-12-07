@@ -270,10 +270,15 @@ check_rustdoc() {
     fi
     # Private items as well, which the run above leaves out of every library:
     # their documentation is what a contributor reads before changing the code
-    # under it. This run has a tree of its own because the two modes invalidate
-    # each other in a shared one, so every warm check would document every
-    # library twice.
-    if ! RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked --document-private-items --target-dir generated/rustdoc-private; then
+    # under it. Local runs use a separate tree so the two modes do not
+    # invalidate each other across warm checks; CI runners are ephemeral and
+    # share `target/` so third-party crates already cached there are not
+    # recompiled into an uncached directory on every run.
+    local private_target=()
+    if [[ -z "${CI:-}" ]]; then
+        private_target=(--target-dir generated/rustdoc-private)
+    fi
+    if ! RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked --document-private-items ${private_target[@]+"${private_target[@]}"}; then
         printf '    FAIL private documentation did not compile cleanly; fix the first rustdoc diagnostic\n'
         failed=1
     fi

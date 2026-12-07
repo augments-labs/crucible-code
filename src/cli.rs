@@ -380,6 +380,12 @@ enum AgentsAction {
         #[arg(long)]
         method: Option<String>,
     },
+    /// Find your own program of an agent, say what it is run with, and on a
+    /// yes write an instance that runs it as found; nothing is started.
+    Try {
+        /// The agent, as the agent catalog names it, or antigravity.
+        agent: String,
+    },
     /// Unpack a download the agent catalog describes, or a package tree its
     /// lock describes, by the rules an install holds it to, write the file
     /// list it unpacked to as JSON, and stop.

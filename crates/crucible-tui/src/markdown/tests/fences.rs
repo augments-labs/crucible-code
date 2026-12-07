@@ -7,11 +7,53 @@
 
 use super::*;
 
+/// Every char boundary `answer` is cut at. Short inputs try every single
+/// boundary; long inputs with multi-kilobyte uniform blank runs try every
+/// boundary within sixteen bytes of the ends, every byte-value transition and
+/// the [`MOST`] blank-buffer boundary after each transition, plus a stride
+/// across the uniform interior.
+fn cuts(answer: &str) -> Vec<usize> {
+    if answer.len() <= 256 {
+        return (1..answer.len())
+            .filter(|cut| answer.is_char_boundary(*cut))
+            .collect();
+    }
+    let bytes = answer.as_bytes();
+    let mut anchors = vec![0, answer.len()];
+    for at in 1..bytes.len() {
+        if bytes.get(at) != bytes.get(at - 1) {
+            anchors.push(at);
+            let past = at.saturating_add(MOST);
+            if past < answer.len() {
+                anchors.push(past);
+            }
+        }
+    }
+    let mut points = std::collections::BTreeSet::new();
+    for anchor in anchors {
+        let low = anchor.saturating_sub(16).max(1);
+        let high = anchor
+            .saturating_add(16)
+            .min(answer.len().saturating_sub(1));
+        for cut in low..=high {
+            if answer.is_char_boundary(cut) {
+                points.insert(cut);
+            }
+        }
+    }
+    for cut in (1..answer.len()).step_by(256) {
+        if answer.is_char_boundary(cut) {
+            points.insert(cut);
+        }
+    }
+    points.into_iter().collect()
+}
+
 /// What `answer` draws once it has ended, read whole; and the same answer cut
-/// in two at every byte a cut can fall on, each of which must draw the same.
+/// in two at each boundary [`cuts`] chooses, each of which must draw the same.
 fn streamed(answer: &str) -> String {
     let whole = standing_text(&drawn(&ended(answer)));
-    for cut in (1..answer.len()).filter(|cut| answer.is_char_boundary(*cut)) {
+    for cut in cuts(answer) {
         let (first, second) = answer.split_at(cut);
         assert_eq!(
             standing_text(&drawn(&ended_in(&[first, second]))),
@@ -23,11 +65,11 @@ fn streamed(answer: &str) -> String {
 }
 
 /// The blocks `answer` hands on and the text around them, read whole; and
-/// the same answer cut in two at every byte a cut can fall on, each of which
+/// the same answer cut in two at each boundary [`cuts`] chooses, each of which
 /// must hand on the same.
 fn held(answer: &str) -> (Vec<Block>, String) {
     let whole = headed_in(&[answer]);
-    for cut in (1..answer.len()).filter(|cut| answer.is_char_boundary(*cut)) {
+    for cut in cuts(answer) {
         let (first, second) = answer.split_at(cut);
         assert_eq!(
             headed_in(&[first, second]),

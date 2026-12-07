@@ -19,6 +19,7 @@ fn counted() -> Counted {
                 output: 0,
                 cache_read: 0,
                 cache_write: 0,
+                cache_write_extended: 0,
             },
             context: Context {
                 model: Model::new("gpt-6-sol"),
@@ -363,10 +364,14 @@ fn the_settings_panel_fits_every_width_and_height_or_draws_nothing() {
     let mut drew_narrow = false;
     for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
         for view in &views {
+            let mut panel = Panel::new(&terms, &counted);
+            view(&mut panel);
+            let initial_scrolled = panel.scrolled;
+            let initial_furthest = panel.furthest;
             for columns in 1..=200 {
                 for room in [1, 4, 8, 12, 16, 24, 60] {
-                    let mut panel = Panel::new(&terms, &counted);
-                    view(&mut panel);
+                    panel.scrolled = initial_scrolled;
+                    panel.furthest = initial_furthest;
                     let (rows, caret) = panel.laid(columns, room, glyphs);
                     assert!(rows.len() <= room, "{columns}x{room}: {:#?}", text(&rows));
                     for row in &rows {

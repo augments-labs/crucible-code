@@ -3,7 +3,10 @@
 //! at, and the one refusal of it the vendor documents.
 //!
 //! Read on 2026-09-30 from the vendor's fast mode guide, error codes page,
-//! API reference, pricing page, and the `ChatGPT` speed page.
+//! API reference, pricing page, and the `ChatGPT` speed page. The GPT-6.2
+//! models were read on 2026-12-07: their pages price `Fast` at twice the
+//! standard rate with a key, and say nothing of it under the `ChatGPT`
+//! sign-in, so it is not offered there.
 
 use crucible_models::{Cost, FastForm, Served};
 use serde_json::Value;
@@ -57,8 +60,8 @@ pub(super) fn form(serving: Option<Serving>, model: &str) -> FastForm {
     match (serving, model) {
         (
             Some(Serving::Api),
-            "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-sol" | "gpt-6-luna"
-            | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna",
+            "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra"
+            | "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna",
         ) => FastForm::Field(TWICE),
         (Some(Serving::Api), "gpt-5.5") => FastForm::Field(TWO_AND_A_HALF),
         // The vendor states no speed for its GPT-6 models signed in.

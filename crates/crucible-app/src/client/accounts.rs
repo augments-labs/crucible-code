@@ -59,6 +59,8 @@
 //! | connect, no instance named, of a client claiming install | a catalog agent, then a sign-in method of its instance | [`LoginOutcome::AgentChosen`], that sign-in, nothing started, asked of its route or written |
 //! | connect, of a client claiming install, the agent read signed out, its instance in the file | a sign-in method | [`LoginOutcome::AgentChosen`], that sign-in, after the route's yes where it was asked and the agent's status read, nothing more |
 //! | connect, no instance named, of a client claiming install, the user file not readable | a catalog agent | said so, no move offered, then [`LoginOutcome::Undecided`] |
+//! | connect, no instance named, of a client claiming install, the agent's own program found and not yet tried | a catalog agent or Antigravity, then try your own | [`LoginOutcome::AgentChosen`], that try, nothing started, asked of its route or written |
+//! | connect, no instance named, of a client claiming install, the agent's own program tried, its instance written | a catalog agent, then connect | as connect |
 //!
 //! A removal whose write fails after the conversation's run on the instance
 //! was stopped is told that the instance is stopped for this run only: the
@@ -170,12 +172,13 @@ use crucible_external_harnesses::{
 };
 use crucible_types::AgentKey;
 
-use super::agents::LISTED;
+use super::agents::{LISTED, own_of};
 use super::deciding::{Confirmation, Front, confirmed};
 use super::performing::{Desk, Performed};
 use crate::Conversation;
-use crate::backends::{AgentRow, Unbelieved};
-use crate::launching::{Unlaunched, quoted};
+use crate::backends::{AgentRow, Started, Unbelieved};
+use crate::launching::{Origin, Unlaunched, quoted};
+use crate::own_program::{Introduced, Platform, Trial, Trying};
 use crate::remember::{self, RememberError};
 
 /// What came of an account operation, in the application's own values.
@@ -592,7 +595,8 @@ pub async fn account(
         | Command::RollbackAgent { .. }
         | Command::RemoveAgent { .. }
         | Command::VerifyAgent { .. }
-        | Command::SignInAgent { .. } => Performed::Refused(Refusal::from(ErrorCode::AgentsDoor)),
+        | Command::SignInAgent { .. }
+        | Command::TryOwnAgent { .. } => Performed::Refused(Refusal::from(ErrorCode::AgentsDoor)),
         Command::Prompt(_)
         | Command::Compact
         | Command::Cancel
@@ -1078,7 +1082,10 @@ async fn choose(
     let rows: Vec<&'static crate::backends::Row> = conversation.agents().shipping().collect();
     let shown = |row: &'static crate::backends::Row| shown_as(conversation, &AgentRow::Built(row));
     let releases = Releases::of(capabilities, desk);
-    let (cataloged, more) = releases.as_ref().map_or_else(Default::default, listed);
+    let trying = conversation.steps().map(crate::launching::Steps::trying);
+    let (cataloged, more) = releases.as_ref().map_or_else(Default::default, |releases| {
+        listed(releases, trying.as_ref())
+    });
     for _ in 0..CHECKS {
         let mut choices: Vec<(String, String)> = rows
             .iter()
@@ -1095,7 +1102,7 @@ async fn choose(
             })
             .collect();
         let keys = releases.as_ref().map_or_else(Vec::new, |releases| {
-            catalog_rows(releases, &cataloged, &mut choices)
+            catalog_rows(releases, trying.as_ref(), &cataloged, &mut choices)
         });
         choices.push(("Cancel".to_owned(), "Change nothing.".to_owned()));
         let mut facts = vec![
@@ -1114,7 +1121,14 @@ async fn choose(
             // Past the shipping agents, a catalog agent's row, and past those,
             // Cancel.
             let key = keys.get(picked.checked_sub(rows.len())?)?;
-            match manage(front, capabilities, releases.as_ref()?, key).await? {
+            match manage(
+                front,
+                capabilities,
+                (releases.as_ref()?, trying.as_ref()),
+                key,
+            )
+            .await?
+            {
                 Some(Managed::Moving(action)) => return Some(Picked::Moving(action)),
                 Some(Managed::Connecting(agent)) => {
                     return Some(match catalog_row(conversation, &agent) {
@@ -1125,16 +1139,18 @@ async fn choose(
                 None => continue,
             }
         };
-        let Some((agent, written)) = instance(
+        let (agent, written) = match instance(
             desk,
             front,
             capabilities,
             (row, &shown(row)),
-            conversation.steps(),
+            (conversation.steps(), trying.as_ref()),
         )
         .await?
-        else {
-            continue;
+        {
+            Some(Taken::Instance(agent, written)) => (agent, written),
+            Some(Taken::Moving(action)) => return Some(Picked::Moving(action)),
+            None => continue,
         };
         let install = installable(releases.as_ref(), row);
         match found(
@@ -1258,7 +1274,9 @@ impl Releases {
                 crate::backends::CatalogRow::registry(&entry, &target, index.read_date().into())
                     .ok()
             })
-            .map_or_else(Vec::new, |row| AgentRow::Catalog(row).methods())
+            .map_or_else(Vec::new, |row| {
+                AgentRow::Catalog(row).methods(crate::backends::Started::STORED)
+            })
     }
 
     /// The agent `row` runs, where crucible installs its release.
@@ -1298,7 +1316,8 @@ impl Releases {
     /// What the row of the shipping agent `row` says, where crucible installs
     /// its release: of the one instance of it configured, or, where none is,
     /// of the one a connect would make, its command looked for on the `PATH`
-    /// of `steps`. Nothing where several are, whose own choices say it.
+    /// of `steps`, or that it asks which of two it runs. Nothing where several
+    /// are, whose own choices say it.
     fn built(
         &self,
         desk: &Desk<'_>,
@@ -1315,19 +1334,39 @@ impl Releases {
             .collect();
         match configured.as_slice() {
             [one] => self.note(&key, one.executable()),
-            [] => self.note(&key, &would_run(&self.home, row, &self.trust, steps)),
+            [] => match would_run(&self.home, row, &self.trust, steps) {
+                Running::One { executable, .. } => self.note(&key, &executable),
+                Running::Either { .. } => Some(
+                    "Asks whether to run your own program or the release Crucible installed."
+                        .to_owned(),
+                ),
+            },
             _ => None,
         }
     }
 }
+
+/// A catalog agent a connect lists, with the first version offered of it, or
+/// none where crucible does not install it and the user's own program of it
+/// was found.
+type Cataloged = (AgentKey, Option<Box<str>>);
 
 /// The catalog agents a connect naming no instance lists after the shipping
 /// agents, as the agents door lists them: each agent the signed catalog
 /// offers, then each the ACP Registry offers, once, by its key, with the first
 /// version offered, but one whose key is a word a built-in driver is spelled
 /// with; at most [`LISTED`], and whether more are offered than are listed.
-fn listed(releases: &Releases) -> (Vec<(AgentKey, Box<str>)>, bool) {
-    let mut agents: Vec<(AgentKey, Box<str>)> = Vec::new();
+/// Among the registry's, an entry crucible does not install, one with a
+/// target here it cannot install or one published only as a package, is
+/// listed with no version, and only where `trying` finds the user's
+/// own program of it, as the door finds it; past the most listed, it is not
+/// looked for, and is said to be one more, as the door says it. Where it is
+/// looked for is decided by its instances in the user file, read once for the
+/// whole listing: where that file cannot be read, no such entry is looked for
+/// under the name its registry entry guesses, listed, or said to be one more,
+/// as the door, refused that same read, lists nothing.
+fn listed(releases: &Releases, trying: Option<&Trying>) -> (Vec<Cataloged>, bool) {
+    let mut agents: Vec<Cataloged> = Vec::new();
     let mut more = false;
     for offer in releases.trust.offers(None) {
         let key = offer.entry.key;
@@ -1340,15 +1379,23 @@ fn listed(releases: &Releases) -> (Vec<(AgentKey, Box<str>)>, bool) {
             more = true;
             continue;
         }
-        agents.push((key, offer.pin.version));
+        agents.push((key, Some(offer.pin.version)));
     }
     // The ACP Registry's offers come after the signed catalog's: a signed or
     // compiled entry is never shadowed by the unsigned registry.
     if let Some(index) = &releases.registry {
-        for offer in index.offers() {
-            let key = offer.entry().id.clone();
+        let mut configured = None;
+        for (entry, offer) in index.listed() {
+            let key = entry.id.clone();
             if crate::backends::kept_word(key.as_str())
                 || agents.iter().any(|(listed, _)| *listed == key)
+            {
+                continue;
+            }
+            if offer.is_err()
+                && configured
+                    .get_or_insert_with(|| catalog_instances(releases))
+                    .is_err()
             {
                 continue;
             }
@@ -1356,20 +1403,30 @@ fn listed(releases: &Releases) -> (Vec<(AgentKey, Box<str>)>, bool) {
                 more = true;
                 continue;
             }
-            agents.push((key, offer.version().into()));
+            let Ok(offer) = offer else {
+                if let Some(Ok(instances)) = &configured
+                    && trying.is_some_and(|trying| own_of(trying, &key, instances).is_some())
+                {
+                    agents.push((key, None));
+                }
+                continue;
+            };
+            agents.push((key, Some(offer.version().into())));
         }
     }
     (agents, more)
 }
 
 /// Adds to `choices` a row for each catalog agent in `cataloged`, named by
-/// its key and saying the version the catalog offers first, with the note on
+/// its key and saying the version the catalog offers first, or, where it
+/// offers none, that crucible does not install it, with the note on
 /// the one instance of it configured, where one is, or that the instances could
 /// not be read; but not one whose name is a choice already. Answers the agent
 /// of each row added, in order.
 fn catalog_rows<'a>(
     releases: &Releases,
-    cataloged: &'a [(AgentKey, Box<str>)],
+    trying: Option<&Trying>,
+    cataloged: &'a [Cataloged],
     choices: &mut Vec<(String, String)>,
 ) -> Vec<&'a AgentKey> {
     let mut keys = Vec::new();
@@ -1378,12 +1435,18 @@ fn catalog_rows<'a>(
         if name == "Cancel" || choices.iter().any(|(taken, _)| *taken == name) {
             continue;
         }
-        let said = format!(
-            "Manage {name}, which the catalog offers at {}.",
-            quoted(version)
-        );
+        let said = match version {
+            Some(version) => format!(
+                "Manage {name}, which the catalog offers at {}.",
+                quoted(version)
+            ),
+            None => format!(
+                "Manage {name}, which Crucible does not install; your own program of it was \
+                 found."
+            ),
+        };
         let note = match instances_of(releases, key).as_deref() {
-            Ok([one]) => releases.note(key, one.executable()),
+            Ok([one]) => catalog_note(releases, trying, key, one),
             Ok(_) => None,
             Err(_) => Some("Its instances could not be read.".to_owned()),
         };
@@ -1393,17 +1456,58 @@ fn catalog_rows<'a>(
     keys
 }
 
+/// What a choice says of the instance `one` of the catalog agent `key`, as
+/// [`Releases::note`] says it, but of one that runs the user's own program,
+/// found as `trying` finds it: that crucible did not review it and uses it
+/// as found.
+fn catalog_note(
+    releases: &Releases,
+    trying: Option<&Trying>,
+    key: &AgentKey,
+    one: &ExternalAgent,
+) -> Option<String> {
+    let note = releases.note(key, one.executable());
+    let own = releases
+        .store
+        .version_of(key, Path::new(one.executable()))
+        .is_none();
+    let fresh =
+        own && trying.is_some_and(|trying| trying.catalog(key, Some(one.executable())).is_some());
+    if fresh {
+        Some(FRESH_NOTE.to_owned())
+    } else {
+        note
+    }
+}
+
+/// What is said of an instance that runs the user's own program: crucible
+/// did not review it, and uses it as found.
+const FRESH_NOTE: &str = "Runs your own program, which Crucible did not review: it is used as \
+                          found, with nothing checked before it starts.";
+
+/// The choice that tries the user's own program of an agent.
+const TRY_OWN: &str = "Try your own";
+
 /// The instances of the catalog agent `key` the user file names now, read as
 /// the agents door reads them, so one the door added while this client ran is
 /// found without a restart.
 fn instances_of(releases: &Releases, key: &AgentKey) -> Result<Vec<ExternalAgent>, ConfigError> {
+    Ok(catalog_instances(releases)?
+        .into_iter()
+        .filter(|one| one.agent() == Some(key))
+        .collect())
+}
+
+/// The instances of every catalog agent the user file names now, read as
+/// [`instances_of`] reads them.
+fn catalog_instances(releases: &Releases) -> Result<Vec<ExternalAgent>, ConfigError> {
     let home = Home::find(&|name| {
         (name == crucible_config::HOME).then(|| releases.home.clone().into_os_string())
     })?;
     Ok(Settings::read_home(&home)?
         .external_agents()
         .into_iter()
-        .filter(|one| one.driver() == Driver::Catalog && one.agent() == Some(key))
+        .filter(|one| one.driver() == Driver::Catalog)
         .collect())
 }
 
@@ -1417,19 +1521,24 @@ fn instances_of(releases: &Releases, key: &AgentKey) -> Result<Vec<ExternalAgent
 /// or that there is none, and the instance's note; then offers the moves that
 /// apply, as [`moves`] finds them, a sign-in by each method the agent's entry
 /// gives for a configured instance, connecting that instance, and going back.
-/// Where the user file cannot
-/// be read it says so, in what the door says of it, and offers going back alone,
-/// since the door refuses every move on that same read. Answers the move chosen,
+/// Where the user's own program of the agent is found as `trying` finds it,
+/// as the instance runs it or, with none, by the entry's guessed name, trying
+/// it is offered first, with what a person is told of it before it is tried;
+/// once an instance that runs it is configured, the instance is offered
+/// Connect first instead, signed in by the methods its entry gives. Where the
+/// user file cannot be read it says so, in what the door says of it, and
+/// offers going back alone, since the door refuses every move on that same
+/// read. Answers the move chosen,
 /// `Some(None)` where the client went back to the list of agents, and nothing
 /// where it cancelled or answered nothing.
 async fn manage(
     front: &mut dyn Front,
     capabilities: crucible_client_api::Capabilities,
-    releases: &Releases,
+    (releases, trying): (&Releases, Option<&Trying>),
     key: &AgentKey,
 ) -> Option<Option<Managed>> {
     let shown = quoted(key.as_str());
-    let noted = |one: &ExternalAgent| releases.note(key, one.executable());
+    let noted = |one: &ExternalAgent| catalog_note(releases, trying, key, one);
     let read = instances_of(releases, key);
     let unread = read
         .as_ref()
@@ -1452,7 +1561,23 @@ async fn manage(
     let running = instance
         .as_ref()
         .and_then(|one| releases.store.version_of(key, Path::new(one.executable())));
-    let mut facts = vec![held(&installed)];
+    // The user's own program, as the instance runs it or as the entry guesses
+    // it where there is none; never where the file could not be read, since
+    // the door refuses every move on that same read.
+    let trial = trying
+        .filter(|_| unread.is_none() && running.is_none())
+        .and_then(|trying| {
+            let trial = trying.catalog(key, instance.as_ref().map(ExternalAgent::executable))?;
+            Some((trying, trial))
+        });
+    // A configured instance that runs the user's own program is used as
+    // found, so it is connected with nothing tried first.
+    let fresh = instance.is_some() && trial.is_some();
+    let mut facts = Vec::new();
+    match &trial {
+        Some((_, trial)) if fresh => facts.push(trial.program()),
+        _ => facts.push(held(&installed)),
+    }
     facts.push(match (&instance, &unread) {
         (Some(one), _) => format!("Agent: {}, run as {}.", one.name(), one.executable()),
         (None, Some(unread)) => unread.clone(),
@@ -1461,6 +1586,24 @@ async fn manage(
         }
     });
     facts.extend(instance.as_ref().and_then(noted));
+    let mut choices: Vec<(String, String)> = Vec::new();
+    let mut actions: Vec<Managed> = Vec::new();
+    if let (Some(one), true) = (&instance, fresh) {
+        choices.push((
+            CONNECT.to_owned(),
+            "Move this conversation onto it.".to_owned(),
+        ));
+        actions.push(Managed::Connecting(one.clone()));
+    } else if let Some((trying, trial)) = &trial {
+        facts.extend(trial.facts(trying));
+        if let Some(action) = tried(key, trial) {
+            choices.push((
+                TRY_OWN.to_owned(),
+                format!("Try your own {shown} at {}.", trial.shown()),
+            ));
+            actions.push(Managed::Moving(action));
+        }
+    }
     let mut offered = if unread.is_some() {
         Vec::new()
     } else {
@@ -1469,20 +1612,19 @@ async fn manage(
     if let Some(one) = &instance {
         let named: Vec<String> = offered.iter().map(|(name, ..)| name.clone()).collect();
         let mut taken: Vec<&str> = named.iter().map(String::as_str).collect();
-        taken.extend([CONNECT, "Go back"]);
-        let methods = methods_of(releases, key, running.as_ref());
-        let (signing, more) = sign_ins(one, methods, &taken);
+        taken.extend([CONNECT, TRY_OWN, "Go back"]);
+        let (signing, more) = sign_ins(one, methods_of(releases, key, running.as_ref()), &taken);
         if more {
             facts.push(MORE_METHODS.to_owned());
         }
         offered.extend(signing);
     }
-    let (mut choices, mut actions): (Vec<(String, String)>, Vec<Managed>) = offered
-        .into_iter()
-        .map(|(name, says, action)| ((name, says), Managed::Moving(action)))
-        .unzip();
-    // A row is made only for a release the store holds, so an instance run as
-    // anything else has nothing to connect.
+    for (name, says, action) in offered {
+        choices.push((name, says));
+        actions.push(Managed::Moving(action));
+    }
+    // A row is made only for a release the store holds, or for the user's own
+    // program, so an instance run as anything else has nothing to connect.
     if let Some(one) = instance.filter(|_| running.is_some()) {
         choices.push((
             CONNECT.to_owned(),
@@ -1498,6 +1640,18 @@ async fn manage(
     };
     let picked = confirmed(capabilities, front, &question).await?;
     Some(actions.into_iter().nth(picked))
+}
+
+/// The move that tries the user's own program of `key` that `trial` found:
+/// nothing where the agent's key or the program's path cannot be named in
+/// the contract whole.
+fn tried(key: &AgentKey, trial: &Trial) -> Option<AgentAction> {
+    let program = Text::cut(&trial.canonical().to_string_lossy());
+    (!program.truncated()).then_some(())?;
+    Some(AgentAction::TryOwn {
+        agent: Name::new(key.as_str()).ok()?,
+        program,
+    })
 }
 
 /// What a question about a catalog agent says of the versions crucible's
@@ -1616,7 +1770,9 @@ fn methods_of(releases: &Releases, key: &AgentKey, running: Option<&Version>) ->
         .or_else(|| offers.first());
     offer
         .and_then(|offer| crate::backends::CatalogRow::new(&offer.entry, &offer.pin.target).ok())
-        .map_or_else(Vec::new, |row| AgentRow::Catalog(row).methods())
+        .map_or_else(Vec::new, |row| {
+            AgentRow::Catalog(row).methods(crate::backends::Started::STORED)
+        })
 }
 
 /// What a question offering sign-in methods says where it lists fewer than
@@ -1714,6 +1870,48 @@ fn installable(releases: Option<&Releases>, row: &crate::backends::Row) -> Optio
     })
 }
 
+/// Asks `front` what Crucible should do with the user's own Antigravity,
+/// shown as `agent`, that `trial` found as `trying` finds it, with no
+/// instance configured: try it, told first what it is told of it before it is
+/// tried, install `row`'s release where `releases` offers one, or go back.
+/// Answers the move chosen, `Some(None)` where the client went back to the
+/// list of agents, and nothing where it cancelled or answered nothing.
+async fn own_antigravity(
+    front: &mut dyn Front,
+    capabilities: crucible_client_api::Capabilities,
+    (row, agent): (&'static crate::backends::Row, &str),
+    releases: Option<&Releases>,
+    (trying, trial): (&Trying, &Trial),
+) -> Option<Option<AgentAction>> {
+    let key = AgentKey::new(row.driver.name()).ok()?;
+    let mut choices = Vec::new();
+    let mut actions = Vec::new();
+    if let Some(action) = tried(&key, trial) {
+        choices.push((
+            TRY_OWN.to_owned(),
+            format!("Try your own {agent} at {}.", trial.shown()),
+        ));
+        actions.push(action);
+    }
+    if let Some(action @ AgentAction::Install { .. }) = installable(releases, row) {
+        if let AgentAction::Install { version, .. } = &action {
+            choices.push((
+                "Install".to_owned(),
+                format!("Install {agent} {}.", quoted(version.as_str())),
+            ));
+        }
+        actions.push(action);
+    }
+    choices.push(("Go back".to_owned(), "Choose another agent.".to_owned()));
+    let question = Confirmation {
+        asks: format!("What should Crucible do with {agent}?"),
+        facts: trial.facts(trying),
+        choices,
+    };
+    let picked = confirmed(capabilities, front, &question).await?;
+    Some(actions.into_iter().nth(picked))
+}
+
 /// What was chosen among an agent's configured instances.
 enum Configured {
     /// The one configured, or the one picked of several.
@@ -1763,20 +1961,33 @@ async fn among(
     )
 }
 
+/// What a connect of a shipping agent goes through, or the move chosen in its
+/// place.
+enum Taken {
+    /// An instance, and whether the user file already names it.
+    Instance(ExternalAgent, bool),
+    /// A move on the agent the agents door carries out.
+    Moving(AgentAction),
+}
+
 /// The instance of `row`'s agent, shown as `agent`, a connect goes through:
 /// the one configured, one asked for of several, or one named after the
-/// agent where none is, its command looked for on the `PATH` of `steps`;
+/// agent where none is, its command looked for on the `PATH` of `steps`, as
+/// [`would_run`] says, the client asked which where it names two;
 /// `Some(None)` where the client went back to the list
 /// of agents, and nothing where it cancelled or answered nothing. Asked of a
 /// client that claims [`Capability::Install`], each of several says its note,
-/// where crucible installs the agent's release.
+/// where crucible installs the agent's release; and where none is configured
+/// and the program on that `PATH` is the user's own Antigravity, as `trying`
+/// finds it, such a client is asked whether to try it, install the release
+/// or go back, told what it is told of the program before it is tried.
 async fn instance(
     desk: &Desk<'_>,
     front: &mut dyn Front,
     capabilities: crucible_client_api::Capabilities,
     (row, agent): (&'static crate::backends::Row, &str),
-    steps: Option<&crate::launching::Steps>,
-) -> Option<Option<(ExternalAgent, bool)>> {
+    (steps, trying): (Option<&crate::launching::Steps>, Option<&Trying>),
+) -> Option<Option<Taken>> {
     let configured: Vec<ExternalAgent> = desk
         .switching
         .settings
@@ -1798,44 +2009,227 @@ async fn instance(
             .and_then(|(releases, key)| releases.note(key, one.executable()))
     };
     match among(front, capabilities, agent, configured, &noted).await? {
-        Configured::One(one) => return Some(Some((one, true))),
+        Configured::One(one) => return Some(Some(Taken::Instance(one, true))),
         Configured::Back => return Some(None),
         Configured::Unconfigured => {}
     }
-    let name = row.driver.name();
     let home = desk.switching.choosing.parent()?;
-    // A driver whose agent shares its usual home with another program of its
-    // vendor is given a directory of its own beside the user file.
-    let profile = if row.driver.profile_needed() {
-        Some(home.join("agents").join(name).to_str()?.to_owned())
-    } else {
-        None
-    };
     let trust = crate::catalog_fetch::trust_in(home);
-    let executable = would_run(home, row, &trust, steps);
-    // A row is a built-in driver's, so its instance names no catalog agent.
-    let agent = ExternalAgent::unwritten(name, row.driver, &executable, profile.as_deref(), None)?;
-    Some(Some((agent, false)))
+    let running = would_run(home, row, &trust, steps);
+    let own = matches!(running, Running::One { own: true, .. });
+    if let (true, Driver::Antigravity, Some(trying)) = (own, row.driver, trying) {
+        let releases = Releases::of(capabilities, desk);
+        if let Some(trial) = releases.as_ref().and_then(|_| trying.antigravity(row)) {
+            return own_antigravity(
+                front,
+                capabilities,
+                (row, agent),
+                releases.as_ref(),
+                (trying, &trial),
+            )
+            .await
+            .map(|moving| moving.map(Taken::Moving));
+        }
+    }
+    let agent = match running {
+        Running::One { executable, own } => unwritten(home, row, &executable, own)?,
+        Running::Either { stored, own, note } => {
+            let question = either(agent, &stored, &own, note);
+            let answer = confirmed(capabilities, front, &question).await?;
+            match answered(home, row, &stored, answer)? {
+                Answered::Written(agent) => agent,
+                Answered::Back => return Some(None),
+            }
+        }
+    };
+    Some(Some(Taken::Instance(agent, false)))
+}
+
+/// The instance of `row`'s agent written beside the user file in `home` for
+/// `answer`, the choice taken of [`either`]'s question over crucible's release
+/// at `stored`: the release, or the user's own program named by its command;
+/// [`Answered::Back`] where the person went back, and nothing where no
+/// instance can be written.
+fn answered(
+    home: &Path,
+    row: &'static crate::backends::Row,
+    stored: &Path,
+    answer: usize,
+) -> Option<Answered> {
+    let (executable, own) = match answer {
+        0 => (stored.to_str()?.to_owned(), false),
+        1 => (AgentRow::Built(row).command(), true),
+        _ => return Some(Answered::Back),
+    };
+    unwritten(home, row, &executable, own).map(Answered::Written)
+}
+
+/// What an answer to [`either`]'s question comes to.
+#[derive(Debug)]
+enum Answered {
+    /// The instance the chosen program is run as, not yet written.
+    Written(ExternalAgent),
+    /// The person went back, so nothing is written.
+    Back,
+}
+
+/// The program a new instance of a built-in row's agent is run as.
+#[derive(Debug, PartialEq, Eq)]
+enum Running {
+    /// The one there is: run as `executable`, the user's own program outside
+    /// crucible's install store where `own` says so.
+    One {
+        /// What the instance names as its program.
+        executable: String,
+        /// Whether it is the user's own program.
+        own: bool,
+    },
+    /// Crucible's installed release at `stored` and the user's own program at
+    /// `own`, of an agent whose release keeps a sign-in of its own, between
+    /// which the person chooses; `note` is what the agent's row says of the
+    /// own program.
+    Either {
+        /// The installed release.
+        stored: PathBuf,
+        /// The user's own program, found on `PATH`.
+        own: PathBuf,
+        /// What the person is told of the own program before choosing it.
+        note: Option<&'static str>,
+    },
 }
 
 /// The program an instance of `row`'s agent named after it is run as: the
 /// release crucible installs under `home`, installed or not yet, where
 /// `trust` offers one, unless its command is on the `PATH` of `steps`, as one
-/// installed by hand is; otherwise its command.
+/// installed by hand is; otherwise its command. Where the release is
+/// installed and the program on `PATH` is the user's own, of an agent whose
+/// release keeps a sign-in of its own, neither is taken: the person chooses.
 fn would_run(
     home: &Path,
     row: &'static crate::backends::Row,
     trust: &Trust,
     steps: Option<&crate::launching::Steps>,
-) -> String {
-    let command = AgentRow::Built(row).command();
-    let by_hand =
-        steps.is_some_and(|steps| matches!(steps.discover(&command), Discovery::Found(_)));
-    let managed = crate::installing::executable(home, row, trust).filter(|_| !by_hand);
-    managed
-        .as_deref()
-        .and_then(Path::to_str)
-        .map_or(command, str::to_owned)
+) -> Running {
+    let built = AgentRow::Built(row);
+    let command = built.command();
+    let by_hand = steps.and_then(|steps| match steps.discover(&command, &built.commands()) {
+        Discovery::Found(program) => Some((
+            program.path().to_path_buf(),
+            steps.origin(program.path()),
+            steps.sandboxed(),
+        )),
+        Discovery::Missing | Discovery::NotExecutable(_) => None,
+    });
+    let managed = crate::installing::executable(home, row, trust);
+    match (managed, by_hand) {
+        (Some(stored), Some((own, Origin::Own, sandboxed)))
+            if row.driver.profile_needed() && stored.is_file() =>
+        {
+            Running::Either {
+                stored,
+                own,
+                note: built.own_note(sandboxed),
+            }
+        }
+        (_, Some((_, origin, _))) => Running::One {
+            executable: command,
+            own: match origin {
+                Origin::Own => true,
+                Origin::Stored => false,
+            },
+        },
+        (managed, None) => Running::One {
+            executable: managed
+                .as_deref()
+                .and_then(Path::to_str)
+                .map_or(command, str::to_owned),
+            own: false,
+        },
+    }
+}
+
+/// The question that asks which of the agent shown as `agent`'s programs a
+/// new instance runs: crucible's installed release at `stored`, or the user's
+/// own program at `own`, of which `note` is said first.
+fn either(agent: &str, stored: &Path, own: &Path, note: Option<&str>) -> Confirmation {
+    let mut facts = vec![format!(
+        "{agent} is installed by Crucible and is also on your PATH."
+    )];
+    facts.extend(note.map(str::to_owned));
+    Confirmation {
+        asks: format!("Which {agent} should be used?"),
+        facts,
+        choices: vec![
+            (
+                "Crucible's release".to_owned(),
+                format!(
+                    "Run {}, signed in in a profile directory of its own.",
+                    stored.display()
+                ),
+            ),
+            (
+                "Your own program".to_owned(),
+                format!("Run {} with no profile of its own.", own.display()),
+            ),
+            ("Go back".to_owned(), "Choose another agent.".to_owned()),
+        ],
+    }
+}
+
+/// The instance of `row`'s agent named after it that runs `executable`,
+/// written beside the user file in `home`: one whose release shares its usual
+/// home with another program of its vendor is given a profile directory of
+/// its own there, unless it runs the user's own program, as `own` says, which
+/// is given none, so it looks for its sign-in in its usual home.
+fn unwritten(
+    home: &Path,
+    row: &'static crate::backends::Row,
+    executable: &str,
+    own: bool,
+) -> Option<ExternalAgent> {
+    let name = row.driver.name();
+    let profile = if row.driver.profile_needed() && !own {
+        Some(home.join("agents").join(name).to_str()?.to_owned())
+    } else {
+        None
+    };
+    // A row is a built-in driver's, so its instance names no catalog agent.
+    ExternalAgent::unwritten(name, row.driver, executable, profile.as_deref(), None)
+}
+
+/// What the person is told of the configured `agent` of `row`, where its
+/// program, found on the `PATH` of `steps`, is the user's own: what the row
+/// says of one; nothing for a release in crucible's install store.
+fn noted(
+    steps: Option<&crate::launching::Steps>,
+    row: &AgentRow,
+    agent: &ExternalAgent,
+) -> Option<&'static str> {
+    let started = started(steps, row, agent)?;
+    match started.origin {
+        Origin::Own => row.own_note(started.sandbox.on),
+        Origin::Stored => None,
+    }
+}
+
+/// How the configured `agent` of `row` is started by `steps`: where its
+/// program, found on their `PATH`, comes from, under the sandbox they start
+/// a step under now, and whether it names a profile; nothing where it is not
+/// found or no steps are taken.
+fn started(
+    steps: Option<&crate::launching::Steps>,
+    row: &AgentRow,
+    agent: &ExternalAgent,
+) -> Option<Started> {
+    let steps = steps?;
+    let Discovery::Found(program) = steps.discover(agent.executable(), &row.commands()) else {
+        return None;
+    };
+    Some(Started {
+        origin: steps.origin(program.path()),
+        sandbox: steps.sandboxing(),
+        profiled: agent.profile().is_some(),
+    })
 }
 
 /// How `row`'s agent is named to a person: as its route is warned about,
@@ -1864,7 +2258,9 @@ fn unfound_in(desk: &Desk<'_>, row: &AgentRow, shown: &str) -> Option<[String; 2
             shown,
             &crate::catalog_fetch::trust_in(home),
         ),
-        None => Discovery::Missing.refusal(shown, &row.command()),
+        None => Discovery::Missing
+            .refusal(shown, &crate::launching::looked_for(row))
+            .map(|refused| crate::launching::renamed(&Discovery::Missing, refused)),
     }
 }
 
@@ -2008,10 +2404,12 @@ async fn connect(
         }
     }
     let unstepped = || Reading::Unreadable(Failure::new("this run takes no agent steps"));
+    let note = noted(conversation.steps(), row, agent);
+    let how = started(conversation.steps(), row, agent);
     for _ in 0..CHECKS {
-        let status = match conversation.steps() {
-            Some(steps) => steps.account(agent, Step::Status).await,
-            None => unstepped(),
+        let (status, answered) = match conversation.steps() {
+            Some(steps) => steps.account_answered(agent, Step::Status).await,
+            None => (unstepped(), None),
         };
         let (question, moves) = match &status {
             // Signed in, it is already connected: there is nothing to ask.
@@ -2028,14 +2426,16 @@ async fn connect(
                 agent,
                 row,
                 capabilities.has(Capability::Install).then_some(written),
+                (note, how.unwrap_or(Started::STORED), answered.as_ref()),
+                Platform::HERE,
             ),
             Reading::Signed(
                 Authentication::Unknown | Authentication::Expired | Authentication::Unverifiable,
             )
             // The agent answered here, so it left no failure to give as the
             // reason.
-            | Reading::Version(_) => (unverified(agent, None), Vec::new()),
-            Reading::Unreadable(failure) => (unverified(agent, Some(failure)), Vec::new()),
+            | Reading::Version(_) => (unverified(agent, None, note), Vec::new()),
+            Reading::Unreadable(failure) => (unverified(agent, Some(failure), note), Vec::new()),
         };
         // Checking again is the first choice after the moves.
         let again = moves.len();
@@ -2129,29 +2529,41 @@ fn commit(desk: &Desk<'_>, provider: &str, agent: &ExternalAgent, written: bool)
 /// method of the agent's that the agents door carries out, where the instance
 /// is written, since the door signs in only an instance the configuration
 /// names; where it is not, it is told they are offered once it is. A client
-/// that does not claim it gives `None` and is offered no move.
+/// that does not claim it gives `None` and is offered no move. A `note` on
+/// the user's own program of the agent is said after its profile. The methods
+/// offered, and what is said of signing in, are those of its program as it is
+/// `started`, on `platform`, and the user's own program is told what it
+/// `answered` of itself at the start that read it signed out.
 fn signed_out(
     agent: &ExternalAgent,
     row: &AgentRow,
     written: Option<bool>,
+    (note, started, answered): (Option<&str>, Started, Option<&Introduced>),
+    platform: Platform,
 ) -> (Confirmation, Vec<AgentAction>) {
     let name = agent.name();
+    let own = crate::own_program::told(row, started, platform, answered);
     let told = match row {
         AgentRow::Built(row) => (row.sign_in)(agent.profile().map(Path::new)),
         AgentRow::Catalog(_) => None,
     };
-    let how = match told {
-        Some(command) => {
+    let how = match (own.how, told) {
+        (Some(own), _) => own,
+        (None, Some(command)) => {
             format!("Sign in: run `{command}` in a terminal, then choose Check again.")
         }
-        None => "Sign in: open the agent and sign in there, then choose Check again.".to_owned(),
+        (None, None) => {
+            "Sign in: open the agent and sign in there, then choose Check again.".to_owned()
+        }
     };
     let mut facts = vec![
         format!("Agent: {name}, run as {}.", agent.executable()),
         profiled(agent),
-        how,
     ];
-    let methods = written.map_or_else(Vec::new, |_| row.methods());
+    facts.extend(note.map(str::to_owned));
+    facts.push(how);
+    facts.extend(own.more);
+    let methods = written.map_or_else(Vec::new, |_| row.methods(started));
     let (offered, more) = match written {
         Some(true) => sign_ins(agent, methods, &[CHECK_AGAIN, "Cancel"]),
         Some(false) if !methods.is_empty() => {
@@ -2183,18 +2595,24 @@ fn signed_out(
 }
 
 /// What the person is told where `agent`'s sign-in could not be read, with
-/// the one reason the agent's run gave, where it gave one.
+/// the one reason the agent's run gave, where it gave one, and after its
+/// profile any `note` on the user's own program of the agent.
 ///
 /// The reason is the harness's own words, bounded and with its withheld values
 /// hidden, and only its first line: a front end takes control bytes out where
 /// it draws it.
-fn unverified(agent: &ExternalAgent, failure: Option<&Failure>) -> Confirmation {
+fn unverified(
+    agent: &ExternalAgent,
+    failure: Option<&Failure>,
+    note: Option<&str>,
+) -> Confirmation {
     let name = agent.name();
     let mut facts = vec![
         format!("Agent: {name}, run as {}.", agent.executable()),
         profiled(agent),
-        "Status: the agent did not say whether it is signed in.".to_owned(),
     ];
+    facts.extend(note.map(str::to_owned));
+    facts.push("Status: the agent did not say whether it is signed in.".to_owned());
     let reason = failure.and_then(reason);
     if let Some(reason) = reason {
         facts.push(format!("Reason: {reason}"));
@@ -2377,7 +2795,196 @@ fn coordinating(choosing: &Path, agent: &ExternalAgent) -> Result<Coordinator, C
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+
+    use crucible_external_harnesses::antigravity::own_note;
+    use crucible_external_harnesses::fake_peer::{self, Script};
+
     use super::*;
+    use crate::backends::ANTIGRAVITY;
+    use crate::backends::tests::trusting;
+    use crate::launching::tests::{antigravity_release, antigravity_steps};
+    use crate::sample::Sample;
+
+    /// The user's own Antigravity installed as `agy` in a directory of
+    /// `sample`'s, outside crucible's install store, and the steps that look
+    /// for programs there.
+    fn own_agy(sample: &Sample) -> (PathBuf, crate::launching::Steps) {
+        let bin = sample.root().join("bin");
+        let own = fake_peer::install(&bin, "agy", &Script::of([])).expect("the fake peer");
+        (own, antigravity_steps(sample, Some(OsString::from(&bin))))
+    }
+
+    /// Where crucible's installed release of Antigravity lies under the home
+    /// of `sample`, whose trust state offers it, written there.
+    fn stored_antigravity(sample: &Sample) -> (PathBuf, Trust) {
+        let trust = trusting(sample, 2, &[antigravity_release("1.4.1")]);
+        let stored = crate::installing::executable(&sample.home(), &ANTIGRAVITY, &trust)
+            .expect("a release on offer");
+        std::fs::create_dir_all(stored.parent().expect("a version directory"))
+            .expect("a temporary directory");
+        std::fs::write(&stored, b"").expect("a temporary directory");
+        (stored, trust)
+    }
+
+    /// With crucible's release installed and the user's own `agy` on `PATH`,
+    /// a new Antigravity instance is not given either silently: the person is
+    /// asked, and each is offered with its path.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn both_antigravity_programs_are_offered_when_both_exist() {
+        let sample = Sample::new("accounts-antigravity-both");
+        let (stored, trust) = stored_antigravity(&sample);
+        let (own, steps) = own_agy(&sample);
+
+        let running = would_run(&sample.home(), &ANTIGRAVITY, &trust, Some(&steps));
+
+        let Running::Either {
+            stored: offered,
+            own: found,
+            note,
+        } = running
+        else {
+            panic!("{running:?}");
+        };
+        assert_eq!(offered, stored);
+        assert_eq!(found, own);
+        let question = either("Antigravity", &offered, &found, note);
+        let said: Vec<&str> = question
+            .choices
+            .iter()
+            .map(|(_, says)| says.as_str())
+            .collect();
+        for path in [&stored, &own] {
+            let shown = path.display().to_string();
+            assert!(
+                said.iter().any(|says| says.contains(&shown)),
+                "{shown} in {said:?}"
+            );
+        }
+    }
+
+    /// The user's own `agy`, chosen over crucible's release or found alone,
+    /// is written with no profile directory, and what the person is told of
+    /// it, before choosing it and of the instance afterwards, says whose
+    /// sign-in it uses; crucible's release keeps the directory beside the
+    /// user file.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_chooser_writes_an_own_agy_with_no_profile_directory_and_shows_the_note() {
+        let alone = Sample::new("accounts-antigravity-own");
+        let (_, steps) = own_agy(&alone);
+        let home = alone.home();
+        let trust = trusting(&alone, 2, &[antigravity_release("1.4.1")]);
+        let Running::One { executable, own } = would_run(&home, &ANTIGRAVITY, &trust, Some(&steps))
+        else {
+            panic!("only the own program is there");
+        };
+        let written = unwritten(&home, &ANTIGRAVITY, &executable, own).expect("an instance");
+        let both = Sample::new("accounts-antigravity-note");
+        let (stored, _) = stored_antigravity(&both);
+        let (found, beside) = own_agy(&both);
+        let stored_instance =
+            unwritten(&both.home(), &ANTIGRAVITY, &stored.to_string_lossy(), false)
+                .expect("an instance");
+        let note = own_note(beside.sandboxed());
+        let question = either("Antigravity", &stored, &found, Some(note));
+        let row = AgentRow::Built(&ANTIGRAVITY);
+
+        assert_eq!(written.profile(), None, "{written:?}");
+        assert!(
+            question.facts.iter().any(|fact| fact == note),
+            "{question:?}"
+        );
+        assert_eq!(noted(Some(&steps), &row, &written), Some(note));
+        assert_eq!(noted(Some(&beside), &row, &stored_instance), None);
+        let (signed_out, _) = signed_out(
+            &written,
+            &row,
+            None,
+            (Some(note), Started::STORED, None),
+            Platform::HERE,
+        );
+        assert!(
+            signed_out.facts.iter().any(|fact| fact == note),
+            "{signed_out:?}"
+        );
+        let profile = both.home().join("agents").join("antigravity");
+        assert_eq!(
+            stored_instance.profile(),
+            Some(profile.to_string_lossy().as_ref())
+        );
+    }
+
+    /// The choice of the user's own program says what it is run with, which
+    /// holds with the sandbox on and off, and leaves whose sign-in it then
+    /// sees to the note beside it, which differs between the two.
+    #[test]
+    fn the_own_program_s_choice_holds_with_the_sandbox_on_and_off() {
+        let stored = Path::new("/home/programs/antigravity/1.4.1/agy_acp_server.par");
+        let own = Path::new("/usr/local/bin/agy");
+        for sandboxed in [false, true] {
+            let question = either("Antigravity", stored, own, Some(own_note(sandboxed)));
+
+            let says = question
+                .choices
+                .iter()
+                .find(|(name, _)| name == "Your own program")
+                .map(|(_, says)| says.as_str());
+
+            assert_eq!(
+                says,
+                Some(format!("Run {} with no profile of its own.", own.display()).as_str()),
+                "sandboxed: {sandboxed}"
+            );
+        }
+    }
+
+    /// Each answer to the question over both programs writes what its choice
+    /// says: crucible's release with the profile directory beside the user
+    /// file, the user's own program by its command with none, and going back
+    /// writes nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_answer_over_both_programs_writes_the_instance_its_choice_names() {
+        let sample = Sample::new("accounts-antigravity-answered");
+        let (stored, _) = stored_antigravity(&sample);
+        let (own, _) = own_agy(&sample);
+        let home = sample.home();
+        let question = either("Antigravity", &stored, &own, None);
+        let profile = home.join("agents").join("antigravity");
+
+        let written: Vec<(&str, Option<Answered>)> = question
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(answer, (name, _))| {
+                (
+                    name.as_str(),
+                    answered(&home, &ANTIGRAVITY, &stored, answer),
+                )
+            })
+            .collect();
+
+        let [
+            (release, Some(Answered::Written(release_instance))),
+            (mine, Some(Answered::Written(own_instance))),
+            (back, Some(Answered::Back)),
+        ] = written.as_slice()
+        else {
+            panic!("{written:?}");
+        };
+        assert_eq!(*release, "Crucible's release");
+        assert_eq!(release_instance.executable(), stored.to_string_lossy());
+        assert_eq!(
+            release_instance.profile(),
+            Some(profile.to_string_lossy().as_ref())
+        );
+        assert_eq!(*mine, "Your own program");
+        assert_eq!(
+            own_instance.executable(),
+            AgentRow::Built(&ANTIGRAVITY).command()
+        );
+        assert_eq!(own_instance.profile(), None, "{own_instance:?}");
+        assert_eq!(*back, "Go back");
+    }
 
     fn method(id: &str, name: &str) -> AuthMethod {
         AuthMethod {

@@ -42,3 +42,17 @@ package(crucible-builtins) | package(crucible-mcp) | package(crucible-sandbox-lo
 | binary_id(crucible-external-harnesses::claude) | binary_id(crucible-code::whole_screen)
 '''
 threads-required = 1
+
+# Start the longest-running tests first so a shard drains evenly instead of
+# leaving a single straggler running alone after the rest of the shard ends.
+[[profile.gate.overrides]]
+filter = '''
+(package(crucible-tui-mermaid) & binary(hostile))
+| (package(crucible-tui-math) & binary(hostile))
+| (package(crucible-raster) & binary(generated))
+| (package(crucible-tui-diff) & binary(generated))
+| (package(crucible-external-harnesses) & binary(crucible_external_harnesses))
+| (package(crucible-tui) & binary(crucible_tui))
+| (package(crucible-code) & binary(crucible))
+'''
+priority = 100

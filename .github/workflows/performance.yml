@@ -7,22 +7,51 @@ on:
 permissions:
   contents: read
 
+# Release fat-LTO linking of `crucible` and the probes is split across three
+# parallel Linux runners so CI waits for one `crucible` link rather than two
+# serial `crucible` links plus eighteen probe links:
+#
+#   startup-mem  default `crucible`, startup probes and plain RSS probe
+#   mem-colour   stand-in `crucible` and colour-on RSS probe
+#   in-process   tools, grep, stream, live, drawing and picture-wait (no `crucible` link)
+#
+# All three share one release dependency cache; `startup-mem` saves it on
+# non-PR runs. `budgets` merges their partial JSON documents into one `budgets`
+# artifact in the canonical probe order.
 jobs:
-  budgets:
-    name: Performance budgets
+  measure:
+    name: Performance budgets (${{ matrix.label }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: startup-mem
+            label: startup & RSS
+            modes: startup mem-plain
+            needs_rg: false
+          - group: mem-colour
+            label: colour RSS
+            modes: mem-colour
+            needs_rg: false
+          - group: in-process
+            label: tools, grep & render
+            modes: tools grep stream live drawing picture-wait
+            needs_rg: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Saved by a push or a manual run, never a pull request, for the reason
-      # rust-ci.yml gives.
+      # Saved by a push or a manual run from one matrix cell, never a pull
+      # request, for the reason rust-ci.yml gives.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          shared-key: budgets-ubuntu-latest
+          save-if: ${{ github.event_name != 'pull_request' && matrix.group == 'startup-mem' }}
 
-      - name: Install the pinned rg comparison binary
+      - if: ${{ matrix.needs_rg }}
+        name: Install the pinned rg comparison binary
         env:
           RIPGREP_VERSION: 15.0.0
           RIPGREP_SHA256: 253ad0fd5fef0d64cba56c70dccdacc1916d4ed70ad057cc525fcdb0c3bbd2a7
@@ -43,9 +72,101 @@ jobs:
       # and without colour, and the first input with colour from a terminal
       # that never answers) hold it to those limits, and every other budget
       # stays the one it states.
-      - run: mkdir -p generated/json && scripts/sh/bench.sh > generated/json/budgets.json
+      - run: mkdir -p generated/json && scripts/sh/bench.sh ${{ matrix.modes }} > generated/json/budgets-${{ matrix.group }}.json
         env:
           CRUCIBLE_BENCH_RUNNER: shared
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: budgets-${{ matrix.group }}
+          path: generated/json/budgets-${{ matrix.group }}.json
+          if-no-files-found: error
+
+      - run: rm -r generated
+      - uses: ./.github/actions/check-clean-worktree
+
+  budgets:
+    name: Performance budgets
+    needs: measure
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: budgets-*
+          path: generated/json
+          merge-multiple: true
+
+      - name: Combine performance budget reports
+        env:
+          MEASURE_RESULT: ${{ needs.measure.result }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          groups = ["startup-mem", "mem-colour", "in-process"]
+          order = [
+              "bench-first-frame",
+              "bench-first-frame-colour",
+              "bench-native-frame",
+              "bench-native-frame-colour",
+              "bench-first-input",
+              "bench-first-input-colour",
+              "bench-first-input-colour-silent",
+              "bench-cli-exit",
+              "bench-resume-preview",
+              "bench-read-back",
+              "bench-tools",
+              "bench-session-rss",
+              "bench-session-rss-colour",
+              "bench-grep",
+              "bench-render-burst",
+              "bench-live-burst",
+              "bench-drawing",
+              "bench-picture-wait",
+          ]
+          rank = {probe: index for index, probe in enumerate(order)}
+          revision = "unknown"
+          budgets = []
+          statuses = []
+          for group in groups:
+              path = f"generated/json/budgets-{group}.json"
+              if not os.path.exists(path):
+                  statuses.append("fail")
+                  continue
+              with open(path, encoding="utf-8") as handle:
+                  part = json.load(handle)
+              if revision == "unknown":
+                  revision = part.get("revision", "unknown")
+              statuses.append(part.get("status", "fail"))
+              budgets.extend(part.get("budgets", []))
+
+          budgets.sort(key=lambda item: rank.get(item.get("probe", ""), len(order)))
+          overall = (
+              "pass"
+              if os.environ.get("MEASURE_RESULT") == "success"
+              and len(statuses) == len(groups)
+              and all(state == "pass" for state in statuses)
+              and [item.get("probe") for item in budgets] == order
+              else "fail"
+          )
+          merged = {
+              "revision": revision,
+              "mode": "all",
+              "status": overall,
+              "budgets": budgets,
+          }
+          with open("generated/json/budgets.json", "w", encoding="utf-8") as handle:
+              json.dump(merged, handle, separators=(",", ":"))
+              handle.write("\n")
+          print(f"combined {len(budgets)}/{len(order)} budgets: {overall}")
+          if overall != "pass":
+              sys.exit(1)
+          PY
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
@@ -53,6 +174,3 @@ jobs:
           name: budgets
           path: generated/json/budgets.json
           if-no-files-found: error
-
-      - run: rm -r generated
-      - uses: ./.github/actions/check-clean-worktree

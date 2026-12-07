@@ -70,6 +70,19 @@ impl Dialect for ZaiChat {
     }
 
     fn prompt_cache(model: &str) -> PromptCacheCapabilities {
+        // `glm-5.4` was read on 2026-12-07: the page names no model and
+        // caches every one automatically, and its examples send `glm-5.4`.
+        if model == "glm-5.4" {
+            return crate::completions::automatic(
+                "glm-5.4",
+                PromptCacheProvenance::new(
+                    "https://docs.z.ai/guides/capabilities/cache",
+                    "2026-12-07",
+                    "zai-prompt-cache-2026-12-07",
+                ),
+                1_024,
+            );
+        }
         let revision = match model {
             "glm-5.3" => "glm-5.3",
             "glm-5.3-flash" => "glm-5.3-flash",

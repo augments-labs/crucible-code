@@ -198,7 +198,7 @@ for working on crucible itself.
 ```bash
 git clone https://github.com/augments-labs/crucible-code
 cd crucible-code
-cargo build --release -p crucible-code -p crucible-sandbox-broker
+cargo build --release
 ./target/release/crucible --version
 ```
 
@@ -241,7 +241,7 @@ Words after `/login` narrow the rows: `/login openai` shows OpenAI's two,
 once. `/login anthropic` opens the key box directly, and `/login google` does
 once you have answered whether Google may use what is sent on unpaid quota
 (see [content use](../providers/content-use.md)). Google also
-reads `GEMINI_API_KEY`; for example, select `google/gemini-3.8-flash` in `/model`
+reads `GEMINI_API_KEY`; for example, select `google/gemini-4-hydrogen` in `/model`
 after exporting that variable or storing a key. The key goes into its own
 labelled box, which takes a paste as readily as typing and draws a dot per
 character, never the key. Enter saves it; Enter on an empty box does nothing.
@@ -1103,8 +1103,12 @@ subagents mechanism. The command line keeps its name, `crucible agents`.
 `/model` on its own stands a shelf over the whole shell, with the model being
 asked now named above it: a search line across the top, the providers this build
 serves in one pane beside the models in the other, and the rungs the marked model
-takes on a strip underneath. Model rows show exact API IDs, such as `gpt-6-astra`
-and `gemini-3.8-flash`; search also accepts display names.
+takes on a strip underneath. Model rows show the exact API ID typed to ask for
+each model, such as `gpt-6-astra` and `gemini-3.8-flash`, except where the
+vendor's pricing page names a dated release the ID does not carry: that row
+names the release, so DeepSeek's read `deepseek-v4.1-flash-1017` and
+`deepseek-v4-pro-0813`, while `/model` and `--model` still take
+`deepseek-flash` and `deepseek-v4-pro`. Search also accepts display names.
 Type to narrow both panes at once: `openai` leaves everything that vendor
 serves, `sonnet` leaves the two Sonnet models, and the line does not ask which
 kind of name it just got. <kbd>Tab</kbd> crosses between the panes, the up and down
@@ -1156,7 +1160,9 @@ it.
 pays for it (`API key`, or the sign-in's name, such as `ChatGPT sign-in`), with
 what the session has used: its cost, the time its requests were out and the time
 since it started, the lines edits added and removed, and its tokens in, out,
-read from a cache and written to one. A session with a model crucible has no
+read from a cache and written to one. Where the provider reports which part of
+those writes it kept for its longer retention class, that part is named too, as
+`kept longer`; it is counted inside the writes, not added to them. A session with a model crucible has no
 price for says `not priced` rather than `$0.00`, as does one where an answer
 finished without saying what it used, and one where a model's
 [fast form](../providers/fast.md) was asked for and not refused. A cost that

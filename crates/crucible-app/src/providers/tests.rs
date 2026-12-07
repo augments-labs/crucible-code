@@ -207,7 +207,9 @@ fn kimi_product_names_keep_their_wire_identifiers_and_effort_sets() {
 #[test]
 fn deepseek_rows_show_the_version_its_pricing_page_names() {
     // `deepseek-flash` names no version, and the model behind it changes
-    // when DeepSeek upgrades it, so the row says which one it is now.
+    // when DeepSeek upgrades it, so the row says which one it is now, spelled
+    // the way the wire spells its names. The wire name stays what DeepSeek's
+    // API takes.
     let deepseek = serving("deepseek");
     let offered: Vec<_> = deepseek
         .models
@@ -218,9 +220,61 @@ fn deepseek_rows_show_the_version_its_pricing_page_names() {
     assert_eq!(
         offered,
         [
-            ("deepseek-flash", "DeepSeek-V4.1-Flash-1017"),
-            ("deepseek-v4-pro", "DeepSeek-V4-Pro-0813"),
+            ("deepseek-flash", "deepseek-v4.1-flash-1017"),
+            ("deepseek-v4-pro", "deepseek-v4-pro-0813"),
         ]
+    );
+    // What a client is told a usage group is called.
+    assert_eq!(
+        model_shown("deepseek", "deepseek-flash"),
+        Some("deepseek-v4.1-flash-1017")
+    );
+    assert_eq!(
+        model_shown("deepseek", "deepseek-v4-pro"),
+        Some("deepseek-v4-pro-0813")
+    );
+}
+
+/// The OpenAI models offered with no price on the published API, each beside
+/// why: one OpenAI's own pages do not price. Every other offered model must be
+/// priced.
+const UNPRICED_OPENAI: &[(&str, &str)] = &[];
+
+#[test]
+fn every_offered_openai_model_is_priced_or_says_why_not() {
+    // The offer list and the price records are written in different crates,
+    // and a model offered with no record runs while `/usage` reads `not
+    // priced`. It is asked on the newest day a record was read, so a record
+    // reviewed since an older day is never read as missing.
+    let openai = serving("openai");
+    let provider = built(openai, &Settings::default());
+    let unpriced: Vec<&str> = openai
+        .models
+        .iter()
+        .map(|model| model.name)
+        .filter(|&name| {
+            let record = provider.prompt_cache_capabilities(name);
+            provider
+                .prompt_cache_pricing(
+                    name,
+                    record.model_revision(),
+                    Some(64_000),
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::ProviderDefault,
+                    ),
+                    OpenAi::prices_reviewed(),
+                )
+                .expect("a compiled record is never ambiguous")
+                .is_none()
+        })
+        .collect();
+    let excused: Vec<&str> = UNPRICED_OPENAI.iter().map(|&(name, _)| name).collect();
+
+    assert_eq!(
+        unpriced, excused,
+        "offered with no price on the published API on the newest day in \
+         `PRICES_REVIEWED`: give the model a record in force on that day, or list \
+         it in `UNPRICED_OPENAI` with why"
     );
 }
 
@@ -553,16 +607,22 @@ fn every_provider_offers_a_few_models_and_never_a_list_to_scroll() {
 #[test]
 fn requested_models_have_exact_limits_and_supported_effort_ladders() {
     for (provider, model, window, output) in [
-        ("google", "gemini-4-argon", 1_048_576, 32_768),
+        ("google", "gemini-4-carbon", 1_048_576, 32_768),
+        ("google", "gemini-4-neon", 1_048_576, 65_536),
+        ("google", "gemini-4-hydrogen", 1_048_576, 65_536),
         ("google", "gemini-3.8-flash", 1_048_576, 65_536),
-        ("google", "gemini-3.7-flash", 1_048_576, 65_536),
         ("google", "gemini-3.6-flash", 1_048_576, 65_536),
         ("google", "gemini-3.1-pro-preview", 1_048_576, 65_536),
+        ("anthropic", "claude-fable-5-2", 1_000_000, 128_000),
         ("anthropic", "claude-fable-5-1", 1_000_000, 128_000),
         ("anthropic", "claude-haiku-5-5", 1_000_000, 128_000),
+        ("openai", "gpt-6.2-astra", 922_000, 128_000),
+        ("openai", "gpt-6.2-sol", 922_000, 128_000),
         ("openai", "gpt-6-astra", 922_000, 128_000),
         ("openai", "gpt-6.1-terra", 922_000, 128_000),
         ("meta", "muse-wonder-1.0", 1_048_576, 131_072),
+        ("meta", "muse-ember-1.0", 1_048_576, 524_288),
+        ("minimax", "MiniMax-M4", 1_000_000, 262_144),
         ("minimax", "MiniMax-M3.1-Flash", 1_000_000, 524_288),
     ] {
         let served = serving(provider);
@@ -572,7 +632,9 @@ fn requested_models_have_exact_limits_and_supported_effort_ladders() {
         );
         let facts = facts(provider, model).expect("reviewed model facts");
         assert_eq!((facts.window, facts.output), (window, output));
-        let expected = if provider == "google" {
+        let expected = if matches!(model, "gemini-4-neon" | "gemini-4-hydrogen") {
+            &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh][..]
+        } else if provider == "google" {
             &[Effort::Low, Effort::Medium, Effort::High][..]
         } else {
             &Effort::LADDER[..]
@@ -583,6 +645,10 @@ fn requested_models_have_exact_limits_and_supported_effort_ladders() {
     // The database's output for `MiniMax-M3`; the vendor's pages state none.
     let m3 = facts("minimax", "MiniMax-M3").expect("reviewed model facts");
     assert_eq!((m3.window, m3.output), (1_000_000, 524_288));
+    // `qwen4-max` answers in up to 262,144 tokens with thinking on, which it
+    // always is here; its rungs are held with the other Qwen models'.
+    let qwen = facts("qwen", "qwen4-max").expect("reviewed model facts");
+    assert_eq!((qwen.window, qwen.output), (1_000_000, 262_144));
 }
 
 #[test]
@@ -807,7 +873,7 @@ fn the_models_table_gives_a_pdf_to_the_models_whose_vendors_read_one() {
             "anthropic" | "google" | "meta" | "openai" | "xai"
         ) || matches!(
             facts.model,
-            "glm-5.3-flash" | "mistral-large-4" | "qwen3.8-max"
+            "glm-5.4" | "glm-5.3-flash" | "mistral-large-4" | "qwen4-max" | "qwen3.8-max"
         );
         assert_eq!(
             facts.accepts.contains(Modality::Pdf),
@@ -827,7 +893,7 @@ fn the_models_table_gives_video_and_audio_to_the_models_whose_vendors_read_them(
             "moonshot" | "google" | "meta" | "mimo" | "qwen"
         ) || matches!(
             facts.model,
-            "glm-5.3-flash" | "MiniMax-M3" | "MiniMax-M3.1-Flash"
+            "glm-5.4" | "glm-5.3-flash" | "MiniMax-M3" | "MiniMax-M3.1-Flash"
         );
         assert_eq!(
             facts.accepts.contains(Modality::Video),
@@ -1166,7 +1232,9 @@ fn every_offered_model_keeps_its_own_reviewed_cache_record_through_the_registry(
                     model.name,
                     revision.into(),
                     Some(64_000),
-                    PromptCacheRetentionClass::ProviderDefault,
+                    crucible_models::PromptCachePricedRetention::NotSelected(
+                        PromptCacheRetentionClass::ProviderDefault,
+                    ),
                     REVIEWED,
                 )
                 .expect("a compiled record is never ambiguous");
@@ -1213,7 +1281,9 @@ fn a_configured_address_leaves_every_offered_models_cache_record_unknown() {
                         model.name,
                         Some(model.name),
                         Some(64_000),
-                        PromptCacheRetentionClass::ProviderDefault,
+                        crucible_models::PromptCachePricedRetention::NotSelected(
+                            PromptCacheRetentionClass::ProviderDefault
+                        ),
                         REVIEWED,
                     )
                     .expect("a compiled record is never ambiguous"),
@@ -1583,6 +1653,8 @@ fn openai_and_anthropic_list_their_current_models_before_the_ones_they_replace()
     assert_eq!(
         listed("openai"),
         [
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
             "gpt-6-astra",
             "gpt-6.1-sol",
             "gpt-6.1-terra",
@@ -1597,6 +1669,7 @@ fn openai_and_anthropic_list_their_current_models_before_the_ones_they_replace()
     assert_eq!(
         listed("anthropic"),
         [
+            "claude-fable-5-2",
             "claude-fable-5-1",
             "claude-fable-5",
             "claude-opus-5-5",
@@ -1623,6 +1696,7 @@ fn every_model_of_a_new_vendor_serves_the_rungs_its_reference_names() {
         ("anthropic", "claude-haiku-5-5", &Effort::LADDER[..]),
         ("meta", "muse-wonder-1.0", &Effort::LADDER[..]),
         ("meta", "muse-spark-1.3", &Effort::LADDER[..]),
+        ("meta", "muse-ember-1.0", &Effort::LADDER[..]),
         ("meta", "muse-spark-1.3-contributor", up_to_xhigh),
         ("meta", "muse-spark-1.2", up_to_xhigh),
         ("meta", "muse-spark-1.2-contributor", up_to_xhigh),
@@ -1630,15 +1704,18 @@ fn every_model_of_a_new_vendor_serves_the_rungs_its_reference_names() {
         ("xai", "grok-4.6", up_to_xhigh),
         ("deepseek", "deepseek-flash", &[Low, High, Max][..]),
         ("deepseek", "deepseek-v4-pro", &[Low, High, Max][..]),
+        ("zai", "glm-5.4", &[Low, High, Max][..]),
         ("zai", "glm-5.3", &[Low, High, Max][..]),
         ("zai", "glm-5.3-flash", &[Low, High, Max][..]),
         ("zai", "glm-5.2", &[High, Max][..]),
+        ("qwen", "qwen4-max", &[Low, High, Xhigh][..]),
         ("qwen", "qwen3.8-max", &[Low, Medium, Xhigh][..]),
         ("qwen", "qwen3.8-flash", &[Low, Medium, Xhigh][..]),
         ("qwen", "qwen3.7-plus", &[][..]),
         ("qwen", "qwen3.6-plus", &[][..]),
         ("mimo", "mimo-v2.6-pro", &[][..]),
         ("mimo", "mimo-v2.6-flash", &[][..]),
+        ("minimax", "MiniMax-M4", &Effort::LADDER[..]),
         ("minimax", "MiniMax-M3.1-Flash", &Effort::LADDER[..]),
         ("minimax", "MiniMax-M3", &[][..]),
         ("mistral", "mistral-large-4", &[Low, Medium, High][..]),
@@ -1950,7 +2027,7 @@ fn every_default_is_asked_at_the_approved_rung() {
         [
             ("anthropic", "claude-opus-5-5", Some(Effort::Medium)),
             ("deepseek", "deepseek-v4-pro", Some(Effort::High)),
-            ("google", "gemini-3.8-flash", Some(Effort::Medium)),
+            ("google", "gemini-4-hydrogen", Some(Effort::Medium)),
             ("meta", "muse-spark-1.3", Some(Effort::Medium)),
             ("mimo", "mimo-v2.6-pro", None),
             ("minimax", "MiniMax-M3", None),
@@ -1959,7 +2036,7 @@ fn every_default_is_asked_at_the_approved_rung() {
             ("openai", "gpt-6.1-sol", Some(Effort::Medium)),
             ("qwen", "qwen3.7-plus", None),
             ("xai", "grok-4.7", Some(Effort::Medium)),
-            ("zai", "glm-5.3", Some(Effort::High)),
+            ("zai", "glm-5.4", Some(Effort::High)),
         ]
     );
 }

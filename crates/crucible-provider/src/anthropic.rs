@@ -31,8 +31,9 @@ mod wire;
 use crucible_credentials::{Credential, Outgoing};
 use crucible_models::{
     DeltaStream, PriceRate, PromptCacheBoundary, PromptCacheCapabilities, PromptCacheContent,
-    PromptCacheMechanismCapability, PromptCachePricing, PromptCacheProvenance, PromptCacheRates,
-    PromptCacheRoute, Provider, ProviderError, Request, StatefulTransportCapability, UsageRate,
+    PromptCacheMechanismCapability, PromptCachePricedRetention, PromptCachePricing,
+    PromptCacheProvenance, PromptCacheRates, PromptCacheRoute, Provider, ProviderError, Request,
+    StatefulTransportCapability, UsageRate,
 };
 use crucible_runtime::{BoxFuture, Cancel};
 use crucible_types::{
@@ -55,6 +56,7 @@ const VENDOR: Endpoint = Endpoint::fixed("https://api.anthropic.com/v1/messages"
 /// a deliberate change here rather than something that drifts.
 const VERSION: &str = "2023-06-01";
 pub(super) const FABLE_51: &str = "claude-fable-5-1";
+const FABLE_52: &str = "claude-fable-5-2";
 const OPUS_55: &str = "claude-opus-5-5";
 const SONNET_55: &str = "claude-sonnet-5-5";
 const HAIKU_55: &str = "claude-haiku-5-5";
@@ -62,9 +64,9 @@ const HAIKU_55: &str = "claude-haiku-5-5";
 /// Whether `model`'s thinking is bound to the conversation it was written in,
 /// and so is asked for with the binding controls, kept beside its answer and
 /// replayed to that model alone. Its vendor's pages say so of each of these
-/// four, in the same words.
+/// five, in the same words.
 pub(crate) fn bound(model: &str) -> bool {
-    matches!(model, FABLE_51 | OPUS_55 | SONNET_55 | HAIKU_55)
+    matches!(model, FABLE_52 | FABLE_51 | OPUS_55 | SONNET_55 | HAIKU_55)
 }
 
 const ANTHROPIC_CACHE_CONTENT: &[PromptCacheContent] = &[
@@ -87,6 +89,8 @@ const ANTHROPIC_RETENTIONS: &[PromptCacheRetentionClass] = &[
 const USD: PricingCurrency = PricingCurrency::new("USD");
 const PRICING_REVIEWED: PricingDate = PricingDate::new(2026, 8, 31);
 const FABLE_51_REVIEWED: PricingDate = PricingDate::new(2026, 9, 6);
+/// When Fable 5.2's model, caching and pricing pages were read.
+const FABLE_52_REVIEWED: PricingDate = PricingDate::new(2026, 12, 7);
 const NEWER_REVIEWED: PricingDate = PricingDate::new(2026, 10, 1);
 /// When Sonnet 5.5's row was last read from the vendor's page: a cache hit
 /// on it costs 0.05x its input, as on Opus 5.5.
@@ -102,6 +106,7 @@ const fn anthropic_rates(input: u64, read: u64, write: u64, output: u64) -> Prom
         uncached_input: UsageRate::priced(PriceRate::per_million(input)),
         cache_read: UsageRate::priced(PriceRate::per_million(read)),
         cache_write_or_creation: UsageRate::priced(PriceRate::per_million(write)),
+        cache_write_extended: UsageRate::Unknown,
         output: UsageRate::priced(PriceRate::per_million(output)),
         reasoning: UsageRate::NotApplicable,
         storage: UsageRate::NotApplicable,
@@ -203,6 +208,7 @@ impl Provider for Anthropic {
             return PromptCacheCapabilities::unknown("custom endpoint");
         }
         let (minimum, revision) = match model {
+            FABLE_52 => (512, FABLE_52),
             FABLE_51 => (512, FABLE_51),
             OPUS_55 => (512, OPUS_55),
             SONNET_55 => (512, SONNET_55),
@@ -228,6 +234,7 @@ impl Provider for Anthropic {
         )
         .with_retentions(ANTHROPIC_RETENTIONS);
         let (date, version) = match model {
+            FABLE_52 => ("2026-12-07", "anthropic-prompt-cache-2026-12-07"),
             FABLE_51 => ("2026-09-06", "anthropic-prompt-cache-2026-09-06"),
             OPUS_55 | SONNET_55 => ("2026-10-01", "anthropic-prompt-cache-2026-10-01"),
             HAIKU_55 => ("2026-10-16", "anthropic-prompt-cache-2026-10-16"),
@@ -252,10 +259,12 @@ impl Provider for Anthropic {
         model: &str,
         revision: Option<&str>,
         input_tokens: Option<u64>,
-        retention: PromptCacheRetentionClass,
+        retention: PromptCachePricedRetention,
         at: PricingDate,
     ) -> Result<Option<PromptCachePricing>, PricingError> {
+        let retention = retention.class();
         let reviewed = match model {
+            FABLE_52 => FABLE_52_REVIEWED,
             FABLE_51 => FABLE_51_REVIEWED,
             OPUS_55 => NEWER_REVIEWED,
             SONNET_55 => SONNET_55_REVIEWED,
@@ -277,6 +286,15 @@ impl Provider for Anthropic {
             model == HAIKU_55 && input_tokens.is_some_and(|tokens| tokens > HAIKU_55_SHORT_PROMPT);
         let (model, resolved_revision, input, read, short_write, extended_write, output) =
             match (model, revision) {
+                (FABLE_52, Some(FABLE_52)) => (
+                    FABLE_52,
+                    FABLE_52,
+                    8_000_000_000,
+                    200_000_000,
+                    10_000_000_000,
+                    16_000_000_000,
+                    40_000_000_000,
+                ),
                 (FABLE_51, Some(FABLE_51)) => (
                     FABLE_51,
                     FABLE_51,
@@ -382,7 +400,11 @@ impl Provider for Anthropic {
                 model,
                 Some(resolved_revision),
                 reviewed,
-                if model == FABLE_51 && extended {
+                if model == FABLE_52 && extended {
+                    "anthropic-direct-1h-2026-12-07"
+                } else if model == FABLE_52 {
+                    "anthropic-direct-5m-2026-12-07"
+                } else if model == FABLE_51 && extended {
                     "anthropic-direct-1h-2026-09-06"
                 } else if model == FABLE_51 {
                     "anthropic-direct-5m-2026-09-06"
@@ -608,7 +630,9 @@ mod tests {
                 "claude-fable-5",
                 Some("claude-fable-5"),
                 Some(1_000),
-                PromptCacheRetentionClass::ProviderDefault,
+                crucible_models::PromptCachePricedRetention::NotSelected(
+                    PromptCacheRetentionClass::ProviderDefault,
+                ),
                 PricingDate::new(2026, 8, 31),
             )
             .unwrap()
@@ -618,7 +642,9 @@ mod tests {
                 "claude-fable-5",
                 Some("claude-fable-5"),
                 Some(1_000),
-                PromptCacheRetentionClass::Extended,
+                crucible_models::PromptCachePricedRetention::NotSelected(
+                    PromptCacheRetentionClass::Extended,
+                ),
                 PricingDate::new(2026, 8, 31),
             )
             .unwrap()
@@ -628,7 +654,9 @@ mod tests {
                 "claude-sonnet-5",
                 Some("claude-sonnet-5"),
                 Some(1_000),
-                PromptCacheRetentionClass::ProviderDefault,
+                crucible_models::PromptCachePricedRetention::NotSelected(
+                    PromptCacheRetentionClass::ProviderDefault,
+                ),
                 PricingDate::new(2026, 9, 1),
             )
             .unwrap()
