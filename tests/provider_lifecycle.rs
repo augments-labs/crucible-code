@@ -442,12 +442,12 @@ fn changing_the_endpoint_after_restart_preserves_only_neutral_history() {
 fn model_and_provider_switches_after_restart_respect_native_compatibility() {
     for model in MODELS {
         let target = match model {
-            "gemini-3.8-flash" => "gemini-3.7-flash",
-            "gemini-3.7-flash" => "gemini-3.6-flash",
+            "gemini-4-hydrogen" => "gemini-3.8-flash",
+            "gemini-3.8-flash" => "gemini-3.6-flash",
             "gemini-3.6-flash" => "gemini-3.1-pro-preview",
             "gemini-3.1-pro-preview" => "claude-fable-5-1",
             "claude-fable-5-1" => "gpt-6-astra",
-            _ => "gemini-3.8-flash",
+            _ => "gemini-4-hydrogen",
         };
         let sample = Sample::new();
         // Keep the same recipient and key so only model/protocol compatibility

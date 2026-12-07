@@ -46,8 +46,8 @@ pub(crate) trait Awaited: std::future::Future + Sized {
 impl<F: std::future::Future> Awaited for F {}
 
 pub(crate) const MODELS: [&str; 6] = [
+    "gemini-4-hydrogen",
     "gemini-3.8-flash",
-    "gemini-3.7-flash",
     "gemini-3.6-flash",
     "gemini-3.1-pro-preview",
     "claude-fable-5-1",

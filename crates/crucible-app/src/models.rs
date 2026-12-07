@@ -152,18 +152,6 @@ pub(crate) const FACTS: &[Facts] = &[
     },
     Facts {
         provider: "google",
-        model: "gemini-3.7-flash",
-        window: 1_048_576,
-        output: 65_536,
-        accepts: Modalities::empty()
-            .insert(Modality::Text)
-            .insert(Modality::Image)
-            .insert(Modality::Pdf)
-            .insert(Modality::Video)
-            .insert(Modality::Audio),
-    },
-    Facts {
-        provider: "google",
         model: "gemini-3.8-flash",
         window: 1_048_576,
         output: 65_536,
@@ -176,9 +164,33 @@ pub(crate) const FACTS: &[Facts] = &[
     },
     Facts {
         provider: "google",
-        model: "gemini-4-argon",
+        model: "gemini-4-carbon",
         window: 1_048_576,
         output: 32_768,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video)
+            .insert(Modality::Audio),
+    },
+    Facts {
+        provider: "google",
+        model: "gemini-4-hydrogen",
+        window: 1_048_576,
+        output: 65_536,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video)
+            .insert(Modality::Audio),
+    },
+    Facts {
+        provider: "google",
+        model: "gemini-4-neon",
+        window: 1_048_576,
+        output: 65_536,
         accepts: Modalities::empty()
             .insert(Modality::Text)
             .insert(Modality::Image)

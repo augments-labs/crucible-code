@@ -607,9 +607,10 @@ fn every_provider_offers_a_few_models_and_never_a_list_to_scroll() {
 #[test]
 fn requested_models_have_exact_limits_and_supported_effort_ladders() {
     for (provider, model, window, output) in [
-        ("google", "gemini-4-argon", 1_048_576, 32_768),
+        ("google", "gemini-4-carbon", 1_048_576, 32_768),
+        ("google", "gemini-4-neon", 1_048_576, 65_536),
+        ("google", "gemini-4-hydrogen", 1_048_576, 65_536),
         ("google", "gemini-3.8-flash", 1_048_576, 65_536),
-        ("google", "gemini-3.7-flash", 1_048_576, 65_536),
         ("google", "gemini-3.6-flash", 1_048_576, 65_536),
         ("google", "gemini-3.1-pro-preview", 1_048_576, 65_536),
         ("anthropic", "claude-fable-5-1", 1_000_000, 128_000),
@@ -626,7 +627,9 @@ fn requested_models_have_exact_limits_and_supported_effort_ladders() {
         );
         let facts = facts(provider, model).expect("reviewed model facts");
         assert_eq!((facts.window, facts.output), (window, output));
-        let expected = if provider == "google" {
+        let expected = if matches!(model, "gemini-4-neon" | "gemini-4-hydrogen") {
+            &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh][..]
+        } else if provider == "google" {
             &[Effort::Low, Effort::Medium, Effort::High][..]
         } else {
             &Effort::LADDER[..]
@@ -2008,7 +2011,7 @@ fn every_default_is_asked_at_the_approved_rung() {
         [
             ("anthropic", "claude-opus-5-5", Some(Effort::Medium)),
             ("deepseek", "deepseek-v4-pro", Some(Effort::High)),
-            ("google", "gemini-3.8-flash", Some(Effort::Medium)),
+            ("google", "gemini-4-hydrogen", Some(Effort::Medium)),
             ("meta", "muse-spark-1.3", Some(Effort::Medium)),
             ("mimo", "mimo-v2.6-pro", None),
             ("minimax", "MiniMax-M3", None),

@@ -169,7 +169,7 @@ This build serves twelve providers. The name in the first column is what
 | --- | --- | --- | --- |
 | `anthropic` | Anthropic | `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`: all five; `claude-haiku-4-5`: none | `ANTHROPIC_API_KEY` |
 | `deepseek` | DeepSeek | `deepseek-flash`, `deepseek-v4-pro`: low, high, max | `DEEPSEEK_API_KEY` |
-| `google` | Google | `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview`: low, medium, high | `GEMINI_API_KEY` |
+| `google` | Google | `gemini-4-neon`, `gemini-4-hydrogen`: low, medium, high, xhigh; `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview`: low, medium, high | `GEMINI_API_KEY` |
 | `meta` | Meta | `muse-wonder-1.0`, `muse-spark-1.3`: all five; `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor`: low, medium, high, xhigh | `META_API_KEY` |
 | `mimo` | MiMo | `mimo-v2.6-pro`, `mimo-v2.6-flash`: none | `MIMO_API_KEY` |
 | `minimax` | MiniMax | `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
@@ -479,9 +479,10 @@ current effort first. Nothing is silently mapped to a different rung.
 
 | Provider | Exact model name | Offered effort |
 | --- | --- | --- |
-| Google | `gemini-4-argon` | low, medium, high |
+| Google | `gemini-4-carbon` | low, medium, high |
+| Google | `gemini-4-neon` | low, medium, high, xhigh |
+| Google | `gemini-4-hydrogen` | low, medium, high, xhigh |
 | Google | `gemini-3.8-flash` | low, medium, high |
-| Google | `gemini-3.7-flash` | low, medium, high |
 | Google | `gemini-3.6-flash` | low, medium, high |
 | Google | `gemini-3.1-pro-preview` | low, medium, high |
 | Anthropic | `claude-fable-5-1` | low, medium, high, xhigh, max |
@@ -744,15 +745,18 @@ with `stream:true`, `store:false`, and local input history, never
 Interactions endpoint, not a base path to which Crucible appends a route.
 See [Google's Interactions documentation](https://ai.google.dev/gemini-api/docs/interactions-overview).
 
-`gemini-4-argon` (read 5 Nov 2026) takes a window of 1,048,576 tokens. Google's
-model page gives its output as "65,536" by default and "up to 1,048,576 (with
-long decode)"; crucible states 32,768, the figure of the model database it is
-built from, which is smaller than Google's and so costs answer room but refuses
-no request. Google's pricing page says "Gemini 4 Argon is not available on the
-Free tier": it needs a paid key. Its Standard price is $2.00 input and $10.00
-output per million tokens through 30 Nov 2026, and $4.00 and $20.00 from
-1 Dec 2026. Google lists its product-improvement use of paid-tier content as
-"No".
+`gemini-4-hydrogen` is Google's default model. The Gemini 4 models (read
+7 Dec 2026) each take a window of 1,048,576 tokens and answer with up to 65,536;
+for `gemini-4-carbon` crucible states 32,768, the figure of the model database
+it is built from, which is smaller than Google's and so costs answer room but
+refuses no request. Google's thinking page gives Neon and Hydrogen an `xhigh`
+level above `high`, and Carbon none; none of them takes `max`, and crucible
+refuses a rung a model does not take before anything is sent. Their Standard
+prices per million tokens are $1.50 input and $7.50 output for Hydrogen, $3.00
+and $15.00 for Neon, and $4.00 and $20.00 for Carbon. Only Hydrogen has a free
+tier; Neon and Carbon need a paid key. Gemini 4 Argon and Gemini 3.7 Flash are
+no longer offered: Google deprecated them, and sends their requests to Carbon
+and to Gemini 3.8 Flash.
 
 Moonshot authorization and model requests identify the host truthfully as
 crucible with a stable protected device id.
