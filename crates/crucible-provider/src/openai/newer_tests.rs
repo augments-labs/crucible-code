@@ -41,3 +41,26 @@ fn the_newer_models_are_fast_at_twice_the_price_with_a_key_and_at_the_plans_rate
         assert!(signed.price.contains("2.5x"), "{model}: {}", signed.price);
     }
 }
+
+#[test]
+fn gpt_6_2_counts_cache_writes_and_is_fast_with_a_key_alone() {
+    for model in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+        let record = prompt_cache(Serving::Api, model);
+        assert_eq!(record.model_revision(), Some(model));
+        assert_eq!(
+            record.usage(),
+            PromptCacheUsageReporting::ReadAndWriteTokens,
+            "{model}"
+        );
+        assert!(cache_writes(model), "{model}");
+        let FastForm::Field(keyed) = OpenAi::fast_at_vendor(model) else {
+            panic!("{model} has a fast form with a key")
+        };
+        assert_eq!(keyed.price, "2x the price", "{model}");
+        assert_eq!(
+            OpenAi::fast_signed_in(model),
+            FastForm::None,
+            "no page states what {model} costs fast signed in"
+        );
+    }
+}

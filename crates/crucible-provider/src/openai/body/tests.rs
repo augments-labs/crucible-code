@@ -206,6 +206,8 @@ fn a_selected_extended_class_asks_the_guide_named_models_for_the_twelve_hour_wri
     // the selection itself refuses for these models: the ceiling is the
     // selection's to read, and the body writes what was selected.
     for model in [
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
         "gpt-6-astra",
         "gpt-6.1-sol",
         "gpt-6.1-terra",

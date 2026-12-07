@@ -169,6 +169,8 @@ const OFFERED: &[Offer] = &[
     ),
     ("minimax", "MiniMax-M3", Some("MiniMax-M3"), None),
     ("mistral", "mistral-large-4", Some("mistral-large-4"), None),
+    ("openai", "gpt-6.2-astra", Some("gpt-6.2-astra"), None),
+    ("openai", "gpt-6.2-sol", Some("gpt-6.2-sol"), None),
     ("openai", "gpt-6-astra", Some("gpt-6-astra"), None),
     ("openai", "gpt-6.1-sol", Some("gpt-6.1-sol"), None),
     ("openai", "gpt-6.1-terra", Some("gpt-6.1-terra"), None),
@@ -201,6 +203,26 @@ type Offer = (
 /// Models the drift check has reported and that crucible chose not to offer,
 /// and why, so that a decision once made is not put again every fortnight.
 const PASSED: &[(&str, &str, &str)] = &[
+    (
+        "openai",
+        "gpt-6.2-astra-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6.2-sol-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6-astra-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
+    (
+        "openai",
+        "gpt-6.1-sol-healthcare",
+        "a clinical variant OpenAI serves for healthcare work, not for coding",
+    ),
     (
         "openai",
         "gpt-daybreak-red-latest",

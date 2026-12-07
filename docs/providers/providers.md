@@ -175,7 +175,7 @@ This build serves twelve providers. The name in the first column is what
 | `minimax` | MiniMax | `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
 | `mistral` | Mistral | `mistral-large-4`: low, medium, high | `MISTRAL_API_KEY` |
 | `moonshot` | MoonshotAI | `k3.1-pro`, `k3.1-pro-highspeed`, `k3`, `k3-256k`, `kimi-for-coding`, `kimi-for-coding-highspeed`: low, high, max | `MOONSHOT_API_KEY` |
-| `openai` | OpenAI | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
+| `openai` | OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
 | `qwen` | Qwen | `qwen3.8-max`, `qwen3.8-flash`: low, medium, xhigh; `qwen3.7-plus`, `qwen3.6-plus`: none | `DASHSCOPE_API_KEY` |
 | `xai` | xAI | `grok-4.7`, `grok-4.6`: low, medium, high, xhigh | `XAI_API_KEY` |
 | `zai` | Z.ai | `glm-5.3`, `glm-5.3-flash`: low, high, max; `glm-5.2`: high, max | `ZAI_API_KEY` |
@@ -489,6 +489,8 @@ current effort first. Nothing is silently mapped to a different rung.
 | Anthropic | `claude-opus-5-5` | low, medium, high, xhigh, max |
 | Anthropic | `claude-sonnet-5-5` | low, medium, high, xhigh, max |
 | Anthropic | `claude-haiku-5-5` | low, medium, high, xhigh, max |
+| OpenAI | `gpt-6.2-astra` | low, medium, high, xhigh, max |
+| OpenAI | `gpt-6.2-sol` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6-astra` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6.1-sol` | low, medium, high, xhigh, max |
 | OpenAI | `gpt-6.1-terra` | low, medium, high, xhigh, max |
@@ -507,6 +509,15 @@ documented effort updates are kept at their original user-message boundaries;
 when an unset effort or unsupported boundary cannot be represented by that
 mechanism, Crucible uses ordinary request-level effort instead of inventing a
 default. See [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning).
+
+`gpt-6.2-astra` and `gpt-6.2-sol` (read 7 Dec 2026) take a window of 1,050,000
+tokens, of which 922,000 may be input, and answer with up to 128,000. OpenAI's
+pages say GPT-6.2 refuses the `none` effort and state no other rung; crucible
+offers it GPT-6.1 Sol's five, as the model database lists them. OpenAI's
+default stays `gpt-6.1-sol`: GPT-6.2 moves top-level instructions after the
+input and bills them uncached on every request, and crucible sends its system
+prompt as those instructions, so a session on GPT-6.2 pays full price for it
+each turn.
 
 ## Keys
 

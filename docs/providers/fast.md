@@ -138,6 +138,7 @@ beside the price under `Fast`, where the vendor states one.
 | OpenAI | sign-in | `gpt-6-astra` | 2.5x your plan's usage; 2x purchased credits | | Not stated | [ChatGPT speed](https://learn.chatgpt.com/docs/agent-configuration/speed) | 30 Sep 2026 |
 | OpenAI | sign-in | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | 2.5x your plan's usage; 2x purchased credits | | 1.5x faster | [ChatGPT speed](https://learn.chatgpt.com/docs/agent-configuration/speed) | 30 Sep 2026 |
 | OpenAI | key | `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` | 2x the price | OpenAI may serve a fast request at standard speed when fast capacity is short; it is then billed at the standard price. | up to 2.5x faster | [OpenAI fast mode](https://developers.openai.com/api/docs/guides/fast-mode), [OpenAI pricing](https://developers.openai.com/api/docs/pricing) | 1 Oct 2026 |
+| OpenAI | key | `gpt-6.2-astra`, `gpt-6.2-sol` | 2x the price | OpenAI may serve a fast request at standard speed when fast capacity is short; it is then billed at the standard price. | up to 2.5x faster | [OpenAI fast mode](https://developers.openai.com/api/docs/guides/fast-mode), [OpenAI pricing](https://developers.openai.com/api/docs/pricing) | 7 Dec 2026 |
 | OpenAI | key | `gpt-6.1-terra` | 2x the price | OpenAI may serve a fast request at standard speed when fast capacity is short; it is then billed at the standard price. | up to 2.5x faster | [OpenAI fast mode](https://developers.openai.com/api/docs/guides/fast-mode), [OpenAI pricing](https://developers.openai.com/api/docs/pricing) | 5 Nov 2026 |
 | OpenAI | sign-in | `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` | 2.5x your plan's usage; 2x purchased credits | | Not stated | [ChatGPT speed](https://learn.chatgpt.com/docs/agent-configuration/speed) | 1 Oct 2026 |
 | OpenAI | sign-in | `gpt-6.1-terra` | 2.5x your plan's usage; 2x purchased credits | | Not stated | [ChatGPT speed](https://learn.chatgpt.com/docs/agent-configuration/speed) | 5 Nov 2026 |
@@ -160,7 +161,9 @@ OpenAI states twice the price for GPT-6 Astra, GPT-6.1 Sol and GPT-5.6 Sol;
 for GPT-6 Sol, GPT-6 Luna, GPT-5.6 Terra and Luna, and for GPT-5.5, the
 multiple is worked out from the prices on its pricing page. The ChatGPT speed
 page states no speed for the GPT-6 models or GPT-6.1 Sol. OpenAI serves no
-fast form of the GPT-6 models or GPT-6.1 Sol with EU data residency.
+fast form of the GPT-6 models or GPT-6.1 Sol with EU data residency. No page
+states what the GPT-6.2 models cost fast under the ChatGPT sign-in, so they
+are offered fast only with a key.
 
 For the Gemini 4 models, Google's pricing page gives Priority at 1.8x their
 Standard price, inside the range their row states.

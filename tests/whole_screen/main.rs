@@ -3086,7 +3086,9 @@ fn the_key_box_stands_empty_under_the_provider_it_is_for() {
 fn model_picker_rows_show_wire_ids_instead_of_display_names() {
     let mut window = Watched::open("model-wire-ids", 100, 24);
     for (query, id) in [
-        ("Astra", "gpt-6-astra"),
+        ("GPT-6.2 Astra", "gpt-6.2-astra"),
+        ("GPT-6.2 Sol", "gpt-6.2-sol"),
+        ("GPT-6 Astra", "gpt-6-astra"),
         ("Fable 5.1", "claude-fable-5-1"),
         ("Gemini 4 Hydrogen", "gemini-4-hydrogen"),
         ("Gemini 4 Neon", "gemini-4-neon"),

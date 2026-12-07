@@ -461,6 +461,26 @@ pub(crate) const FACTS: &[Facts] = &[
             .insert(Modality::Pdf),
     },
     Facts {
+        provider: "openai",
+        model: "gpt-6.2-astra",
+        window: 922_000,
+        output: 128_000,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf),
+    },
+    Facts {
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        window: 922_000,
+        output: 128_000,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf),
+    },
+    Facts {
         provider: "qwen",
         model: "qwen3.6-plus",
         window: 1_000_000,

@@ -109,6 +109,7 @@ ordinary startup never scrapes mutable documentation.
 | OpenAI Responses: `gpt-5.5` | implicit automatic caching; optional documented 24-hour retention | [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) | `openai-prompt-cache-2026-08-31` |
 | Anthropic Messages: `claude-fable-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-haiku-4-5` | top-level automatic control and up to four explicit block breakpoints; 5-minute and 1-hour classes | [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), [tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching) | `anthropic-prompt-cache-2026-08-31` |
 | OpenAI Responses: `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` | implicit automatic caching; up to four explicit input-content breakpoints on the public API; the 12-hour lifetime, asked under `extended` when `maxSeconds` is 43,200 or more | [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) | `openai-prompt-cache-2026-10-01` |
+| OpenAI Responses: `gpt-6.2-astra`, `gpt-6.2-sol` | implicit automatic caching; up to four explicit input-content breakpoints on the public API; the default 30-minute lifetime, written at 1.25x the input rate; the 12-hour lifetime, asked under `extended` when `maxSeconds` is 43,200 or more | [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching), [`gpt-6.2-sol`](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | `openai-prompt-cache-2026-12-07` |
 | OpenAI Responses: `gpt-6.1-terra` | implicit automatic caching; up to four explicit input-content breakpoints on the public API; the default 30-minute lifetime, written at 1.25x the input rate; the 12-hour lifetime, asked under `extended` when `maxSeconds` is 43,200 or more | [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching), [`gpt-6.1-terra`](https://developers.openai.com/api/docs/models/gpt-6.1-terra) | `openai-prompt-cache-2026-11-05` |
 | Anthropic Messages: `claude-opus-5-5`, `claude-sonnet-5-5` | top-level automatic control and up to four explicit block breakpoints; 5-minute and 1-hour classes | [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) | `anthropic-prompt-cache-2026-10-01` |
 | Anthropic Messages: `claude-haiku-5-5` | top-level automatic control and up to four explicit block breakpoints; 5-minute and 1-hour classes | [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) | `anthropic-prompt-cache-2026-10-16` |
@@ -131,10 +132,19 @@ output for the full request"; the record carries both bands. The model's page
 does not say whether PDFs are accepted, so the models table keeps the
 database's text, image and PDF.
 
+`gpt-6.2-astra` is priced at $8.00 input, $0.40 cached, $10.00 per million
+for a 30-minute cache write, $20.00 for a 12-hour one and $40.00 output, and
+`gpt-6.2-sol` at $2.00, $0.10, $2.50, $5.00 and $10.00 (read 7 Dec 2026); over
+272K input tokens both double their input and cache rates and charge 1.5x for
+output. GPT-6.2 puts top-level instructions after the input and bills them
+uncached, so the system prompt crucible sends there is billed at the full input
+rate on every request.
+
 OpenAI's prompt-caching guide (read 11 Nov 2026) offers `gpt-6-astra`,
 `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`,
 `gpt-5.6-terra` and `gpt-5.6-luna` a 12-hour minimum lifetime on the public
-API, written at 2.5x the input rate: for `gpt-6.1-terra`, $2.50 per million up
+API, as it does `gpt-6.2-astra` and `gpt-6.2-sol` (read 7 Dec 2026),
+written at 2.5x the input rate: for `gpt-6.1-terra`, $2.50 per million up
 to 272K input tokens and $5.00 above. Each of them is asked for it, as
 `prompt_cache_options.ttl` `"12h"`, only when the retention class is
 `extended` and `maxSeconds` is 43,200 or more, since OpenAI keeps such an entry
@@ -152,7 +162,7 @@ bills a plan's quota.
 
 Every OpenAI model crucible offers is priced on the public API, from the
 current [OpenAI pricing](https://developers.openai.com/api/docs/pricing); the
-records for `gpt-6-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-sol`,
+records for `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-sol`,
 `gpt-6-luna` and `gpt-5.5` also cite the model's own page. The pages of
 `gpt-6.1-sol`, `gpt-6-sol` and `gpt-6-luna` were read on 11 Nov 2026, and their
 records carry the same two bands and the 30-minute write as `gpt-6.1-terra`.

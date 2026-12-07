@@ -246,10 +246,20 @@ const PROVIDERS: [Served; 12] = [
         most: Some(872_000),
         fast: OpenAi::fast_at_vendor,
         fast_signed_in: Some(OpenAi::fast_signed_in),
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         // The `-pro` variants are left off: they answer in one piece rather
-        // than streaming, and every turn here is drawn as it arrives.
+        // than streaming, and every turn here is drawn as it arrives. So are
+        // the `-healthcare` variants, which OpenAI serves for clinical work.
+        //
+        // The default stays `gpt-6.1-sol` though GPT-6.2 Sol is the newer
+        // middle tier: GPT-6.2 moves top-level `instructions` after the input
+        // and bills them uncached on every request, and crucible sends its
+        // system prompt there. The vendor's pages (read 2026-12-07) state no
+        // rung for GPT-6.2 but that it refuses `none`; the rungs are GPT-6.1
+        // Sol's, as the model database lists them.
         models: &[
+            Model::shown("gpt-6.2-astra", "GPT-6.2 Astra", EVERY),
+            Model::shown("gpt-6.2-sol", "GPT-6.2 Sol", EVERY),
             Model::shown("gpt-6-astra", "GPT-6 Astra", EVERY),
             Model::new("gpt-6.1-sol", EVERY),
             Model::new("gpt-6.1-terra", EVERY),
@@ -382,6 +392,8 @@ impl Row {
             // The models a ChatGPT plan serves: every one the key does, but
             // the generation the plan has retired.
             (Kind::Account, "openai") => Some(&[
+                "gpt-6.2-astra",
+                "gpt-6.2-sol",
                 "gpt-6-astra",
                 "gpt-6.1-sol",
                 "gpt-6.1-terra",

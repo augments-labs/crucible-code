@@ -36,6 +36,8 @@ fn a_model_this_build_knows_starts_at_its_native_window() {
         // Held under the most the vendor's own client manages against on the
         // sign-in, which serves the same names a key does.
         ("openai", "gpt-5.6-sol", 872_000),
+        ("openai", "gpt-6.2-astra", 872_000),
+        ("openai", "gpt-6.2-sol", 872_000),
         ("openai", "gpt-6-astra", 872_000),
         ("openai", "gpt-6.1-terra", 872_000),
     ] {
