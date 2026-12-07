@@ -8,6 +8,43 @@ change in any release with no deprecation period.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-07
+
+**Crucible 0.53.0 offers the newest models and lets you try a coding agent you installed yourself.** Claude Fable 5.2, Gemini 4 Hydrogen, Neon and Carbon, GPT-6.2 Astra and Sol, Muse Ember 1.0, MiniMax-M4, Qwen4-Max and GLM-5.4 join `/model`; Gemini 4 Hydrogen and GLM-5.4 become the Google and Z.ai defaults, and Gemini 4 Argon and 3.7 Flash are gone. `/login` offers *Try your own* where an agent's program is already on your `PATH`, OpenAI's 12-hour prompt cache is asked for and priced, and a plain `cargo build` builds the sandbox helper again. Crucible 0.48.0 to 0.52.0 refuse a configuration holding an `antigravity` agent with no `profileDir`, so give it one before going back to one of them.
+
+### Added
+
+- **Claude Fable 5.2 on Anthropic.** It costs less than Fable 5.1, is priced in `/usage`, and has a fast form at $16 / $80 per million input / output tokens.
+- **Gemini 4 Hydrogen, Neon and Carbon on Google.** Gemini 4 Hydrogen is the new Google default; Neon and Hydrogen also take `xhigh`.
+- **GLM-5.4 on Z.ai, now the Z.ai default.** It costs what GLM-5.3 does and also reads pictures, video and files.
+- **GPT-6.2 Astra and GPT-6.2 Sol on OpenAI.** Both are offered on an API key and on ChatGPT sign-in; the default stays `gpt-6.1-sol`.
+- **MiniMax-M4 on MiniMax.** MiniMax's newest model, at every effort level; the default stays `MiniMax-M3`.
+- **Muse Ember 1.0 on Meta.** Meta's smallest and cheapest Muse, answering in up to 524,288 tokens; the default stays `muse-spark-1.3`.
+- **Qwen4-Max on Qwen.** Offered at `low`, `high` and `xhigh`, the levels Qwen serves for it; the default stays `qwen3.7-plus`.
+- **OpenAI's 12-hour prompt cache is asked for, priced and shown.** With `requestedRetention` set to `extended` and `maxSeconds` of 43,200 or more, GPT-5.6 and later on the public API keep their cache for 12 hours, charged at its own 2.5x write rate. `/usage` and `/cache` show that part of the cache write as `kept longer`, counted inside the cache-write total.
+- **Your own copy of a registry agent Crucible cannot install is found.** An agent the ACP Registry lists without a checksum, in an archive Crucible does not unpack, or only through `npx` or `uvx` is listed in `/login` and by `crucible agents search` when its command is on your `PATH`, and is offered only as *Try your own*. Crucible never installs it or runs `npx` or `uvx`.
+- **Try a coding agent you installed yourself.** Where a catalog or registry agent's program is on your `PATH`, `/login` offers *Try your own* ahead of *Install*, showing its path, arguments, environment and what it can read; `crucible agents try <agent>` does the same without a conversation. A try finds the program as a launch would and writes its instance without starting it, and the agent then runs under the conversation's sandbox setting like any other, following a link on `PATH` to the file it leads to.
+
+### Changed
+
+- **DeepSeek's models are listed by their versions.** `/model` lists `deepseek-flash` as `deepseek-v4.1-flash-1017` and `deepseek-v4-pro` as `deepseek-v4-pro-0813`. `--model`, the configuration and what is sent to DeepSeek still use the short names.
+- **Agent installs follow your sandbox setting.** Installing or updating an agent from the ACP Registry probes its program in the sandbox only when the sandbox setting is on, and as a plain local process when it is off, as it is by default; the install question says which.
+
+### Fixed
+
+- **Antigravity's own `agy` works with no install.** Crucible finds Antigravity as `agy` or `antigravity` on your `PATH`, or under the name set in `executable`, and `/login` asks which to run when a release Crucible installed exists too. Crucible 0.48.0 to 0.52.0 refuse a whole configuration holding an `antigravity` agent with no `profileDir`, so remove that entry or give it one before going back to one of them.
+- **A plain `cargo build` builds the sandbox helper too.** Building from source left out `crucible-sandbox-broker`, so a sandboxed session refused to start; both programs are now built side by side, as a release ships them.
+- **`gpt-6.1-sol`, `gpt-6-sol` and `gpt-6-luna` are priced.** On an OpenAI API key `/usage` shows their cost instead of `not priced`, including the doubled input and cache rates over 272K input tokens.
+- **Faster Windows privacy hardening and picture cache writes.** Skips redundant recursive NTFS DACL propagation on already-narrowed directories and batches queued picture-cache pruning, eliminating quadratic slowdowns on large directories.
+
+### Removed
+
+- **Gemini 4 Argon and Gemini 3.7 Flash are gone from `/model`.** Google deprecated both and sends them on to Gemini 4 Carbon and Gemini 3.8 Flash; pick one of those instead.
+
+### Security
+
+- **`serde_json` 1.0.157 fixes RUSTSEC-2026-0649.** Crucible never deserializes a `RawValue`, but no longer ships the version the advisory names.
+
 ## [0.52.0] - 2026-11-27
 
 **Crucible 0.52.0 draws diagrams, display math and images as pictures in the terminals that can show them.** Mermaid diagrams become pictures in Kitty, and in WezTerm or iTerm2 in the full screen; display math does too on Linux with TeX Live; images a turn names are shown under its answer; and a resumed session gets its diagrams back from an owner-only cache. Sequence diagrams, gantts and git graphs are now drawn as text, and code on a light terminal is readable again. A script client must move to client protocol revision 7, which adds `show_image`.
@@ -5574,7 +5611,8 @@ that say what it is allowed to become.
   ordinary path and leaves a sticky bit where it was.
 - Linux x86-64 only. The release builds one artifact.
 
-[Unreleased]: https://github.com/augments-labs/crucible-code/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/augments-labs/crucible-code/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/augments-labs/crucible-code/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/augments-labs/crucible-code/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/augments-labs/crucible-code/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/augments-labs/crucible-code/compare/v0.49.0...v0.50.0
