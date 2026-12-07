@@ -255,7 +255,7 @@ A profile key belongs to the drivers that read it, `configDir` to `claude` and
 `profileDir` to `antigravity` and `catalog`, and any other is refused by name.
 An `antigravity` entry without a `profileDir` is read, and refused only when a
 release in crucible's `programs/` directory is started for it. crucible v0.48.0
-to v0.50.0 refuse the whole configuration file while it holds such an entry, so
+to v0.52.0 refuse the whole configuration file while it holds such an entry, so
 before moving to one of those versions, remove the entry or give it a
 `profileDir`.
 Entries share a profile where they write its directory alike, so two that write

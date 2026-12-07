@@ -236,7 +236,7 @@ Then run them on their own, and read the line each test prints, `ran the
 TeX-present half` or `ran the TeX-absent half`, to see which one ran:
 
 ```bash
-cargo build -p crucible-sandbox-broker
+cargo build
 cargo test -p crucible-app --test math_sandboxed -- --show-output
 ```
 
