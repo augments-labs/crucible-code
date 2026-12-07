@@ -333,6 +333,16 @@ const PASSED: &[(&str, &str, &str)] = &[
         "zai-glm-5-3",
         "not chosen with Mistral's first model",
     ),
+    (
+        "mistral",
+        "zai-glm-5-4",
+        "Z.ai's model as Mistral resells it; crucible offers it from Z.ai",
+    ),
+    (
+        "zai",
+        "glm-5.3-flashx-legal",
+        "a form of glm-5.3-flashx for legal work, not for coding",
+    ),
 ];
 
 /// Families of a provider crucible offers that it chose not to offer, and why:
@@ -342,6 +352,11 @@ const PASSED: &[(&str, &str, &str)] = &[
 const PASSED_FAMILIES: &[(&str, &str, &str)] = &[
     ("google", "gemini-flash-lite", "not chosen"),
     ("google", "gemma", "not chosen"),
+    (
+        "mistral",
+        "ministral",
+        "not chosen with Mistral's first model",
+    ),
     ("openai", "gpt-codex", "not chosen"),
     ("openai", "gpt-codex-spark", "not chosen"),
     ("openai", "gpt-mini", "not chosen"),
@@ -351,10 +366,41 @@ const PASSED_FAMILIES: &[(&str, &str, &str)] = &[
     ("openai", "o-pro", "not chosen"),
     ("qwen", "deepseek-flash", "not chosen"),
     ("qwen", "glm", "not chosen"),
-    ("qwen", "kimi-k3", "not chosen"),
-    ("qwen", "qwen3.6", "not chosen"),
+    ("qwen", "kimi", "not chosen"),
+    ("qwen", "kimi-pro", "not chosen"),
+    (
+        "qwen",
+        "macaron-tall",
+        "a third party's model Model Studio resells, not Qwen's own",
+    ),
+    (
+        "qwen",
+        "macaron-venti",
+        "a third party's model Model Studio resells, not Qwen's own",
+    ),
+    (
+        "qwen",
+        "qwen",
+        "the open-weight models Model Studio also serves; the max, flash and plus models are offered",
+    ),
     ("xai", "grok-build", "not chosen"),
     ("zai", "glm-air", "not chosen"),
+    ("zai", "glm-turbo", "not chosen"),
+    (
+        "zai",
+        "glmv",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+    (
+        "zai",
+        "glmv-flash",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
+    (
+        "zai",
+        "glmv-turbo",
+        "vision models; glm-5.4 and glm-5.3-flash read pictures",
+    ),
 ];
 
 /// The provider whose terms name a Preview model by the start of its name, and
