@@ -18,6 +18,9 @@ no smallest cached prefix for any model), https://dev.meta.ai/docs/models,
 https://dev.meta.ai/docs/pricing-rate-limits and
 https://dev.meta.ai/docs/reasoning.
 
+The same pages were read again on 2026-12-07 for `muse-ember-1.0`: its window,
+its output ceiling, its rungs on Responses and its prompt cache record.
+
 The preview status of `muse-wonder-1.0` was read on 2026-11-05: the models page
 says "Muse Wonder is in preview". Meta's terms of service,
 https://dev.meta.ai/legal/terms-of-service (last updated 2026-10-09), give

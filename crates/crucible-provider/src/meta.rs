@@ -65,7 +65,8 @@ impl Dialect for Muse {
 
     fn prompt_cache(_route: (), model: &str) -> PromptCacheCapabilities {
         // Each model is reviewed against the page on the day it was read: the
-        // Spark records on 2026-10-01, Muse Wonder's on 2026-11-05.
+        // Spark records on 2026-10-01, Muse Wonder's on 2026-11-05 and Muse
+        // Ember's on 2026-12-07.
         let (revision, reviewed, version) = match model {
             "muse-wonder-1.0" => (
                 "muse-wonder-1.0",
@@ -76,6 +77,11 @@ impl Dialect for Muse {
                 "muse-spark-1.3",
                 "2026-10-01",
                 "meta-prompt-cache-2026-10-01",
+            ),
+            "muse-ember-1.0" => (
+                "muse-ember-1.0",
+                "2026-12-07",
+                "meta-prompt-cache-2026-12-07",
             ),
             "muse-spark-1.3-contributor" => (
                 "muse-spark-1.3-contributor",
@@ -102,7 +108,7 @@ impl Dialect for Muse {
                 version,
             ),
             // No smallest cached prefix is published for any model, Muse
-            // Wonder included; this assumes no hit below the floor the wire's
+            // Wonder and Muse Ember included; this assumes no hit below the floor the wire's
             // other vendors share.
             1_024,
         )

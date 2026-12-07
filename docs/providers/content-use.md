@@ -136,7 +136,7 @@ later.
 The two Meta contributor models are asked about when one is chosen in
 `/model`, and at the first send on either, whichever way it was reached; the
 yes is kept for each model on its own. The Meta key row and the standard
-models, `muse-wonder-1.0`, `muse-spark-1.3` and `muse-spark-1.2`, are not asked
+models, `muse-wonder-1.0`, `muse-spark-1.3`, `muse-ember-1.0` and `muse-spark-1.2`, are not asked
 about: Meta's terms say it does not use what is sent to them to train its
 models. For `muse-wonder-1.0` Meta's models page says "In Standard mode, your
 content — the prompts, code, files, and context you send, plus the model

@@ -137,12 +137,13 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Meta::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         // The contributor variant stays without `max`: the reasoning page
         // says it is not available there.
         models: &[
             Model::new("muse-wonder-1.0", EVERY),
             Model::new("muse-spark-1.3", EVERY),
+            Model::new("muse-ember-1.0", EVERY),
             Model::new("muse-spark-1.3-contributor", UP_TO_XHIGH),
             Model::new("muse-spark-1.2", UP_TO_XHIGH),
             Model::new("muse-spark-1.2-contributor", UP_TO_XHIGH),

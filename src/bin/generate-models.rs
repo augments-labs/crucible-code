@@ -152,6 +152,7 @@ const OFFERED: &[Offer] = &[
     ("deepseek", "deepseek-v4-pro", Some("deepseek-v4-pro"), None),
     ("meta", "muse-wonder-1.0", Some("muse-wonder-1.0"), None),
     ("meta", "muse-spark-1.3", Some("muse-spark-1.3"), None),
+    ("meta", "muse-ember-1.0", Some("muse-ember-1.0"), None),
     (
         "meta",
         "muse-spark-1.3-contributor",

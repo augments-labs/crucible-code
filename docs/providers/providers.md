@@ -170,7 +170,7 @@ This build serves twelve providers. The name in the first column is what
 | `anthropic` | Anthropic | `claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`: all five; `claude-haiku-4-5`: none | `ANTHROPIC_API_KEY` |
 | `deepseek` | DeepSeek | `deepseek-flash`, `deepseek-v4-pro`: low, high, max | `DEEPSEEK_API_KEY` |
 | `google` | Google | `gemini-4-neon`, `gemini-4-hydrogen`: low, medium, high, xhigh; `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview`: low, medium, high | `GEMINI_API_KEY` |
-| `meta` | Meta | `muse-wonder-1.0`, `muse-spark-1.3`: all five; `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor`: low, medium, high, xhigh | `META_API_KEY` |
+| `meta` | Meta | `muse-wonder-1.0`, `muse-spark-1.3`, `muse-ember-1.0`: all five; `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor`: low, medium, high, xhigh | `META_API_KEY` |
 | `mimo` | MiMo | `mimo-v2.6-pro`, `mimo-v2.6-flash`: none | `MIMO_API_KEY` |
 | `minimax` | MiniMax | `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
 | `mistral` | Mistral | `mistral-large-4`: low, medium, high | `MISTRAL_API_KEY` |
@@ -182,10 +182,12 @@ This build serves twelve providers. The name in the first column is what
 
 The two Meta models whose names end in `-contributor` are cheaper because Meta
 may train on what is sent to them; crucible asks before the first one is
-chosen or sent to, and the standard three are not asked about. `muse-wonder-1.0`
+chosen or sent to, and the standard four are not asked about. `muse-wonder-1.0`
 costs $4 per million input tokens, $0.20 cached and $20 output, against
 $1.25, $0.15 and $4.25 for `muse-spark-1.3` (Meta's pricing page, read 5 Nov
-2026). `muse-wonder-full-1.0`, which Meta serves only inside Muse Code on its
+2026). `muse-ember-1.0`, the smallest, costs $0.10, $0.004 and $0.50 for a
+prompt up to 200,000 tokens and $0.30, $0.012 and $1.50 above it, and answers
+in up to 524,288 tokens (Meta's pricing and models pages, read 7 Dec 2026). `muse-wonder-full-1.0`, which Meta serves only inside Muse Code on its
 Power and Maximum plans, is not offered; `max` on `muse-wonder-1.0` does not
 select it. See [content
 use](content-use.md).
@@ -285,11 +287,11 @@ choice that asks least of it, and this says which fact it was.
 
 - **Meta.** Web search through `web_search`, and no fetch: Meta serves none.
   Provider-managed caching. No fast form: Meta's `service_tier` field has no
-  stated price, speed or behaviour. `max` is offered on `muse-wonder-1.0` and
-  `muse-spark-1.3`, where Meta's reasoning page says it is supported, and not
+  stated price, speed or behaviour. `max` is offered on `muse-wonder-1.0`,
+  `muse-spark-1.3` and `muse-ember-1.0`, where Meta's reasoning page says it is supported, and not
   on the contributor models, where the same page says it is not available.
   Meta's smallest cached prefix is published for no model, `muse-wonder-1.0`
-  included, so the 1,024-token floor the wire's other vendors share is assumed.
+  and `muse-ember-1.0` included, so the 1,024-token floor the wire's other vendors share is assumed.
   What a failed `web_search` call carries is not documented.
 - **xAI.** Web search through `web_search`, and no fetch: xAI's search item
   documents no action that opens one page. Provider-managed caching. No fast

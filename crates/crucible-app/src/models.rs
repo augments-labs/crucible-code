@@ -210,6 +210,18 @@ pub(crate) const FACTS: &[Facts] = &[
     },
     Facts {
         provider: "meta",
+        model: "muse-ember-1.0",
+        window: 1_048_576,
+        output: 524_288,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video)
+            .insert(Modality::Audio),
+    },
+    Facts {
+        provider: "meta",
         model: "muse-spark-1.2",
         window: 1_048_576,
         output: 131_072,
