@@ -25,6 +25,7 @@ fn a_model_this_build_knows_starts_at_its_native_window() {
         ("meta", "muse-spark-1.2", 1_048_576),
         ("meta", "muse-spark-1.2-contributor", 1_048_576),
         ("mimo", "mimo-v2.6-pro", 1_048_576),
+        ("minimax", "MiniMax-M4", 1_000_000),
         ("minimax", "MiniMax-M3.1-Flash", 1_000_000),
         ("minimax", "MiniMax-M3", 1_000_000),
         ("mistral", "mistral-large-4", 1_048_576),

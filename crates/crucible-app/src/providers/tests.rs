@@ -622,6 +622,7 @@ fn requested_models_have_exact_limits_and_supported_effort_ladders() {
         ("openai", "gpt-6.1-terra", 922_000, 128_000),
         ("meta", "muse-wonder-1.0", 1_048_576, 131_072),
         ("meta", "muse-ember-1.0", 1_048_576, 524_288),
+        ("minimax", "MiniMax-M4", 1_000_000, 262_144),
         ("minimax", "MiniMax-M3.1-Flash", 1_000_000, 524_288),
     ] {
         let served = serving(provider);
@@ -1708,6 +1709,7 @@ fn every_model_of_a_new_vendor_serves_the_rungs_its_reference_names() {
         ("qwen", "qwen3.6-plus", &[][..]),
         ("mimo", "mimo-v2.6-pro", &[][..]),
         ("mimo", "mimo-v2.6-flash", &[][..]),
+        ("minimax", "MiniMax-M4", &Effort::LADDER[..]),
         ("minimax", "MiniMax-M3.1-Flash", &Effort::LADDER[..]),
         ("minimax", "MiniMax-M3", &[][..]),
         ("mistral", "mistral-large-4", &[Low, Medium, High][..]),

@@ -172,7 +172,7 @@ This build serves twelve providers. The name in the first column is what
 | `google` | Google | `gemini-4-neon`, `gemini-4-hydrogen`: low, medium, high, xhigh; `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-pro-preview`: low, medium, high | `GEMINI_API_KEY` |
 | `meta` | Meta | `muse-wonder-1.0`, `muse-spark-1.3`, `muse-ember-1.0`: all five; `muse-spark-1.3-contributor`, `muse-spark-1.2`, `muse-spark-1.2-contributor`: low, medium, high, xhigh | `META_API_KEY` |
 | `mimo` | MiMo | `mimo-v2.6-pro`, `mimo-v2.6-flash`: none | `MIMO_API_KEY` |
-| `minimax` | MiniMax | `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
+| `minimax` | MiniMax | `MiniMax-M4`, `MiniMax-M3.1-Flash`: all five; `MiniMax-M3`: none | `MINIMAX_API_KEY` |
 | `mistral` | Mistral | `mistral-large-4`: low, medium, high | `MISTRAL_API_KEY` |
 | `moonshot` | MoonshotAI | `k3.1-pro`, `k3.1-pro-highspeed`, `k3`, `k3-256k`, `kimi-for-coding`, `kimi-for-coding-highspeed`: low, high, max | `MOONSHOT_API_KEY` |
 | `openai` | OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
@@ -324,10 +324,12 @@ choice that asks least of it, and this says which fact it was.
   refused or reported. Xiaomi's agreement forbids tools it has not authorised,
   without saying what that covers; accepting those terms is yours.
 - **MiniMax.** No web tool on Chat Completions. Provider-managed caching from
-  512 input tokens. `MiniMax-M3.1-Flash` takes every rung and cannot be run
-  without thinking: MiniMax answers `thinking` disabled or effort `none` with a
-  400, which crucible never sends. It is priced at $0.15 input, $0.60 output
-  and $0.015 cache read per million tokens, read on 5 Nov 2026. No fast form:
+  512 input tokens. `MiniMax-M4` and `MiniMax-M3.1-Flash` take every rung and
+  cannot be run without thinking: MiniMax answers `thinking` disabled or effort
+  `none` with a 400, which crucible never sends. `MiniMax-M4` is priced at
+  $0.80 input, $3.10 output and $0.05 cache read per million tokens, read on
+  7 Dec 2026, and answers in up to 262,144 tokens; `MiniMax-M3.1-Flash` at
+  $0.15, $0.60 and $0.015, read on 5 Nov 2026. No fast form:
   no source shows how the priority tier of `MiniMax-M3` is refused, or how a
   Chat Completions answer says which served it. MiniMax's reference and guide
   name different fields for the reasoning it sends back.

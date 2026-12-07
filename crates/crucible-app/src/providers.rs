@@ -177,8 +177,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: MiniMax::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-11-05",
+        reviewed: "2026-12-07",
         models: &[
+            Model::new("MiniMax-M4", EVERY),
             Model::new("MiniMax-M3.1-Flash", EVERY),
             Model::new("MiniMax-M3", NONE),
         ],

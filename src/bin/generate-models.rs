@@ -174,6 +174,7 @@ const OFFERED: &[Offer] = &[
         Some("MiniMax-M3.1-Flash"),
         None,
     ),
+    ("minimax", "MiniMax-M4", Some("MiniMax-M4"), None),
     ("minimax", "MiniMax-M3", Some("MiniMax-M3"), None),
     ("mistral", "mistral-large-4", Some("mistral-large-4"), None),
     ("openai", "gpt-6.2-astra", Some("gpt-6.2-astra"), None),

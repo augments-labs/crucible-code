@@ -323,6 +323,15 @@ pub(crate) const FACTS: &[Facts] = &[
             .insert(Modality::Video),
     },
     Facts {
+        provider: "minimax",
+        model: "MiniMax-M4",
+        window: 1_000_000,
+        output: 262_144,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image),
+    },
+    Facts {
         provider: "mistral",
         model: "mistral-large-4",
         window: 1_048_576,

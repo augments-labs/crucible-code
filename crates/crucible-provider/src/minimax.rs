@@ -99,8 +99,16 @@ impl Dialect for MiniMaxChat {
     fn prompt_cache(model: &str) -> PromptCacheCapabilities {
         // The page lists both models as cached automatically from 512 input
         // tokens, and states no lifetime. `MiniMax-M3.1-Flash` was read on
-        // 2026-11-05; `MiniMax-M3` keeps the record of 2026-10-01.
+        // 2026-11-05; `MiniMax-M3` keeps the record of 2026-10-01. Read on
+        // 2026-12-07, the page lists no model and no floor, and its examples
+        // send `MiniMax-M4` and read cached tokens back, so `MiniMax-M4` is
+        // cached automatically and keeps the 512-token floor of the others.
         let (revision, read, record) = match model {
+            "MiniMax-M4" => (
+                "MiniMax-M4",
+                "2026-12-07",
+                "minimax-prompt-cache-2026-12-07",
+            ),
             "MiniMax-M3.1-Flash" => (
                 "MiniMax-M3.1-Flash",
                 "2026-11-05",

@@ -213,7 +213,7 @@ fn each_model_offered_has_a_reviewed_prompt_cache_record() {
     use crucible_models::PromptCacheCapabilities;
 
     let unreviewed = PromptCacheCapabilities::unknown("unreviewed model");
-    for model in ["MiniMax-M3.1-Flash", "MiniMax-M3"] {
+    for model in ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"] {
         assert_ne!(MiniMaxChat::prompt_cache(model), unreviewed, "{model}");
     }
     assert_eq!(MiniMaxChat::prompt_cache("MiniMax-M2.7"), unreviewed);
