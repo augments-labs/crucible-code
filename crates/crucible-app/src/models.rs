@@ -608,4 +608,15 @@ pub(crate) const FACTS: &[Facts] = &[
             .insert(Modality::Pdf)
             .insert(Modality::Video),
     },
+    Facts {
+        provider: "zai",
+        model: "glm-5.4",
+        window: 1_000_000,
+        output: 131_072,
+        accepts: Modalities::empty()
+            .insert(Modality::Text)
+            .insert(Modality::Image)
+            .insert(Modality::Pdf)
+            .insert(Modality::Video),
+    },
 ];

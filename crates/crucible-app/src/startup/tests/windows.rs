@@ -36,6 +36,7 @@ fn a_model_this_build_knows_starts_at_its_native_window() {
         ("qwen", "qwen4-max", 1_000_000),
         ("qwen", "qwen3.8-max", 1_000_000),
         ("xai", "grok-4.7", 500_000),
+        ("zai", "glm-5.4", 1_000_000),
         ("zai", "glm-5.3", 1_000_000),
         // Held under the most the vendor's own client manages against on the
         // sign-in, which serves the same names a key does.

@@ -37,5 +37,5 @@ fn every_model_whose_reasoning_goes_back_is_of_a_dialect_that_keeps_it() {
         "qwen3.7-plus",
         "qwen3.6-plus",
     ]);
-    agrees::<crate::zai::ZaiChat>(&["glm-5.3", "glm-5.3-flash", "glm-5.2"]);
+    agrees::<crate::zai::ZaiChat>(&["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.2"]);
 }

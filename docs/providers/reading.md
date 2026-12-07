@@ -22,7 +22,7 @@ here is whatever that table said when this build was made.
 | `qwen` | `qwen3.8-flash`, `qwen3.7-plus`, `qwen3.6-plus` | text, pictures, video |
 | `xai` | `grok-4.7`, `grok-4.6` | text, pictures, PDFs |
 | `zai` | `glm-5.3`, `glm-5.2` | text |
-| `zai` | `glm-5.3-flash` | text, pictures, PDFs, video |
+| `zai` | `glm-5.4`, `glm-5.3-flash` | text, pictures, PDFs, video |
 
 What a model reads is not what crucible sends it: the seven providers new in
 0.44 and Mistral, which came after it, are sent text alone, as [the protocol's

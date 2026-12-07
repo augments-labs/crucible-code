@@ -873,7 +873,7 @@ fn the_models_table_gives_a_pdf_to_the_models_whose_vendors_read_one() {
             "anthropic" | "google" | "meta" | "openai" | "xai"
         ) || matches!(
             facts.model,
-            "glm-5.3-flash" | "mistral-large-4" | "qwen4-max" | "qwen3.8-max"
+            "glm-5.4" | "glm-5.3-flash" | "mistral-large-4" | "qwen4-max" | "qwen3.8-max"
         );
         assert_eq!(
             facts.accepts.contains(Modality::Pdf),
@@ -893,7 +893,7 @@ fn the_models_table_gives_video_and_audio_to_the_models_whose_vendors_read_them(
             "moonshot" | "google" | "meta" | "mimo" | "qwen"
         ) || matches!(
             facts.model,
-            "glm-5.3-flash" | "MiniMax-M3" | "MiniMax-M3.1-Flash"
+            "glm-5.4" | "glm-5.3-flash" | "MiniMax-M3" | "MiniMax-M3.1-Flash"
         );
         assert_eq!(
             facts.accepts.contains(Modality::Video),
@@ -1704,6 +1704,7 @@ fn every_model_of_a_new_vendor_serves_the_rungs_its_reference_names() {
         ("xai", "grok-4.6", up_to_xhigh),
         ("deepseek", "deepseek-flash", &[Low, High, Max][..]),
         ("deepseek", "deepseek-v4-pro", &[Low, High, Max][..]),
+        ("zai", "glm-5.4", &[Low, High, Max][..]),
         ("zai", "glm-5.3", &[Low, High, Max][..]),
         ("zai", "glm-5.3-flash", &[Low, High, Max][..]),
         ("zai", "glm-5.2", &[High, Max][..]),
@@ -2035,7 +2036,7 @@ fn every_default_is_asked_at_the_approved_rung() {
             ("openai", "gpt-6.1-sol", Some(Effort::Medium)),
             ("qwen", "qwen3.7-plus", None),
             ("xai", "grok-4.7", Some(Effort::Medium)),
-            ("zai", "glm-5.3", Some(Effort::High)),
+            ("zai", "glm-5.4", Some(Effort::High)),
         ]
     );
 }

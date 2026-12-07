@@ -178,7 +178,7 @@ This build serves twelve providers. The name in the first column is what
 | `openai` | OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`: all five; `gpt-5.5`: low, medium, high, xhigh | `OPENAI_API_KEY` |
 | `qwen` | Qwen | `qwen4-max`: low, high, xhigh; `qwen3.8-max`, `qwen3.8-flash`: low, medium, xhigh; `qwen3.7-plus`, `qwen3.6-plus`: none | `DASHSCOPE_API_KEY` |
 | `xai` | xAI | `grok-4.7`, `grok-4.6`: low, medium, high, xhigh | `XAI_API_KEY` |
-| `zai` | Z.ai | `glm-5.3`, `glm-5.3-flash`: low, high, max; `glm-5.2`: high, max | `ZAI_API_KEY` |
+| `zai` | Z.ai | `glm-5.4`, `glm-5.3`, `glm-5.3-flash`: low, high, max; `glm-5.2`: high, max | `ZAI_API_KEY` |
 
 The two Meta models whose names end in `-contributor` are cheaper because Meta
 may train on what is sent to them; crucible asks before the first one is
@@ -312,6 +312,9 @@ choice that asks least of it, and this says which fact it was.
   `glm-5.3-flashx` is refused. Z.ai's and Zhipu's API terms forbid using the
   service through unauthorised third-party software, without saying whether a
   client sending your own key is that; accepting those terms is yours.
+  `glm-5.4`, Z.ai's newest flagship, is the default: it costs what `glm-5.3`
+  does, $1.40 input, $0.26 cached and $4.40 output per million tokens, read on
+  7 Dec 2026, and unlike `glm-5.3` it reads pictures, video and files.
 - **Qwen.** No web tool: its pages disagree on whether these models take
   search on Chat Completions. Provider-managed caching; caching at the plan
   addresses is not documented. No fast form: no source shows how

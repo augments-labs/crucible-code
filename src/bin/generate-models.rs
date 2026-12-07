@@ -195,6 +195,7 @@ const OFFERED: &[Offer] = &[
     ("qwen", "qwen3.6-plus", Some("qwen3.6-plus"), None),
     ("xai", "grok-4.7", Some("grok-4.7"), None),
     ("xai", "grok-4.6", Some("grok-4.6"), None),
+    ("zai", "glm-5.4", Some("glm-5.4"), None),
     ("zai", "glm-5.3", Some("glm-5.3"), None),
     ("zai", "glm-5.3-flash", Some("glm-5.3-flash"), None),
     ("zai", "glm-5.2", Some("glm-5.2"), None),

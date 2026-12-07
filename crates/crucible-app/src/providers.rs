@@ -314,7 +314,7 @@ const PROVIDERS: [Served; 12] = [
     },
     Served {
         name: "zai",
-        default: "glm-5.3",
+        default: "glm-5.4",
         shown: "Z.ai",
         key: "ZAI_API_KEY",
         build: startup::zai,
@@ -323,8 +323,9 @@ const PROVIDERS: [Served; 12] = [
         most: None,
         fast: Zai::fast_at_vendor,
         fast_signed_in: None,
-        reviewed: "2026-10-16",
+        reviewed: "2026-12-07",
         models: &[
+            Model::new("glm-5.4", LOW_HIGH_MAX),
             Model::new("glm-5.3", LOW_HIGH_MAX),
             Model::new("glm-5.3-flash", LOW_HIGH_MAX),
             // It takes every rung and serves two: the lower ones are answered
