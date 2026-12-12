@@ -44,7 +44,7 @@ jobs:
       # prebuilt by checksum, and run with Cargo metadata so target, feature
       # and renamed dependency information comes from the locked workspace
       # rather than inference.
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-machete@0.9.2
       - name: Reject unused direct dependencies
